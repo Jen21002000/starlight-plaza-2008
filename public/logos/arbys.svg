@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 320" width="800" height="320">
+  <rect width="800" height="320" rx="18" fill="#8f1612"/>
+  <rect x="10" y="10" width="780" height="300" rx="12" fill="none" stroke="#f5efe6" stroke-width="6"/>
+  <!-- Iconic Arby's Ten-Gallon Hat Outline -->
+  <g transform="translate(76, 36)">
+    <path d="M110 24 C74 16 54 44 62 78 C38 92 26 128 32 162 L18 192 C12 206 24 218 42 218 L184 218 C206 218 214 202 204 186 L186 156 C188 122 178 86 158 72 C164 42 146 32 110 24 Z" fill="#dc2626" stroke="#ffffff" stroke-width="9" stroke-linejoin="round"/>
+    <path d="M40 166 Q114 146 184 164" fill="none" stroke="#fde68a" stroke-width="7"/>
+    <text x="112" y="136" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="38" font-weight="900" font-style="italic" fill="#ffffff">Arby's</text>
+  </g>
+  <text x="530" y="168" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="116" font-weight="900" font-style="italic" fill="#ffffff" letter-spacing="2">Arby's</text>
+  <text x="530" y="230" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="30" font-weight="700" fill="#fde68a" letter-spacing="3">I'M THINKIN' ARBY'S</text>
+</svg>

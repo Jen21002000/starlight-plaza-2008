@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 320" width="800" height="320">
+  <rect width="800" height="320" rx="18" fill="#006f3c"/>
+  <rect x="10" y="10" width="780" height="300" rx="12" fill="none" stroke="#ffc220" stroke-width="7"/>
+  <!-- Iconic Subway S & Y arrows wordmark -->
+  <g transform="translate(0, 12)">
+    <text x="400" y="162" text-anchor="middle" font-family="Impact, 'Arial Black', sans-serif" font-size="136" font-style="italic" font-weight="900" letter-spacing="6" stroke="#003d20" stroke-width="6">
+      <tspan fill="#ffc220">SUB</tspan><tspan fill="#ffffff">WAY</tspan>
+    </text>
+    <!-- Left Arrow on S -->
+    <polygon points="88,108 134,82 134,134" fill="#ffc220"/>
+    <!-- Right Arrow on Y -->
+    <polygon points="712,108 666,82 666,134" fill="#ffffff"/>
+  </g>
+  <rect x="190" y="210" width="420" height="50" rx="25" fill="#ffc220"/>
+  <text x="400" y="245" text-anchor="middle" font-family="'Trebuchet MS', Arial, sans-serif" font-size="30" font-weight="900" fill="#00522c" letter-spacing="3">EAT FRESH • $5 FOOTLONG</text>
+</svg>

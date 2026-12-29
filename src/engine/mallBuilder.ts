@@ -20,21 +20,41 @@ export interface InteractableZone {
   target: InteractionTarget;
 }
 
+export interface FloorZone {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  heightFn: (x: number, z: number) => number;
+}
+
 export interface BuiltMall {
   group: THREE.Group;
   clerks: AnimatedClerk[];
   interactables: InteractableZone[];
+  floorZones: FloorZone[];
   fountainWater?: THREE.Mesh;
   elevatorCab?: THREE.Group;
   fountainJet?: THREE.Mesh;
+  videosToDispose: HTMLVideoElement[];
 }
 
 const UPPER_Y = 6.8;
+const GALLERY_UPPER_Y = 5.4;
+
+const LOGO_PATHS: Record<string, string> = {
+  taco_bell: '/logos/taco_bell.svg',
+  mcdonalds: '/logos/mcdonalds.svg',
+  arbys: '/logos/arbys.svg',
+  subway: '/logos/subway.svg',
+};
 
 export function buildStarlightMall(textures: MallTextures, config: MallConfig, maxAnisotropy = 8): BuiltMall {
   const group = new THREE.Group();
   const clerks: AnimatedClerk[] = [];
   const interactables: InteractableZone[] = [];
+  const floorZones: FloorZone[] = [];
+  const videosToDispose: HTMLVideoElement[] = [];
 
   // ── SHARED HIGH-DEF ARCHITECTURAL MATERIALS ──
   const terrazzoMat = new THREE.MeshStandardMaterial({
@@ -66,11 +86,17 @@ export function buildStarlightMall(textures: MallTextures, config: MallConfig, m
     map: textures.ceilingGrid,
     roughness: 0.88,
     metalness: 0.02,
+    side: THREE.DoubleSide,
   });
   const metalMat = new THREE.MeshStandardMaterial({
     map: textures.brushedMetal,
     roughness: 0.22,
     metalness: 0.86,
+  });
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: '#e5e7eb',
+    roughness: 0.14,
+    metalness: 0.94,
   });
   const brassMat = new THREE.MeshStandardMaterial({
     color: '#cca34d',
@@ -98,11 +124,11 @@ export function buildStarlightMall(textures: MallTextures, config: MallConfig, m
   const skylightGlassMat = new THREE.MeshStandardMaterial({
     color: '#e0f2fe',
     emissive: '#7dd3fc',
-    emissiveIntensity: 0.45,
+    emissiveIntensity: 0.52,
     roughness: 0.08,
     metalness: 0.15,
     transparent: true,
-    opacity: 0.52,
+    opacity: 0.72,
     side: THREE.DoubleSide,
   });
   const lightStripMat = new THREE.MeshBasicMaterial({ color: '#fffbeb' });
@@ -389,24 +415,35 @@ export function buildStarlightMall(textures: MallTextures, config: MallConfig, m
   elevTower.add(elevatorCab);
   group.add(elevTower);
 
-  // ── 7. GRAND DROP-TILE CEILINGS ACROSS ALL CONCOURSES & WINGS ──
+  // ── 7. WATERTIGHT FULL-MALL CEILING & SKYLIGHT END CAPS (ZERO ROOFLESS HOLES!) ──
+  // Solid drop-tile ceilings overlapping cleanly everywhere around the two vaulted skylights
   const ceilings: [number, number, number, number, number][] = [
-    // North concourse & food court
-    [0, 12.1, -43, 60, 32],
-    [-40, 12.1, -78, 42, 48],
-    [40, 12.1, -78, 42, 48],
-    [0, 15.2, -78, 52, 46], // higher food court rotunda soffit
-    // Cineplex grand concourse
-    [0, 12.1, -124, 138, 50],
-    // West arcade wing
-    [-70, 12.1, 4, 88, 92],
-    // East gallery wing
-    [70, 12.1, 4, 88, 92],
-    // South fashion wing
-    [0, 12.1, 74, 138, 66],
+    // Continuous outer roof collar sealing West, East, North, South completely
+    [0, 12.1, -124, 240, 62],   // Full North Cineplex wing
+    [0, 12.1, -43, 240, 32],    // Full North Concourse strip
+    [0, 12.1, 76, 240, 68],     // Full South Fashion wing
+    [-70, 12.1, 4, 96, 130],    // Full West Arcade & concourse
+    [70, 12.1, 4, 96, 130],     // Full East Gallery & concourse
+    // Food court flanking decks left & right of rotunda vault
+    [-46, 12.1, -78, 56, 48],
+    [46, 12.1, -78, 56, 48],
+    // Seamless upper skylight collar slabs so zero gap shows between atrium vault and walls
+    [-25, 13.8, 4, 14, 68],
+    [25, 13.8, 4, 14, 68],
+    [0, 13.8, -28, 66, 14],
+    [0, 13.8, 36, 66, 14],
+    // High watertight canopy directly backing the Atrium & Food Court vaults (sunlit sky glow!)
+    [0, 24.8, 4, 52, 66],
+    [0, 22.8, -76, 46, 46],
   ];
   ceilings.forEach(([x, y, z, w, d]) => {
-    const c = new THREE.Mesh(new THREE.PlaneGeometry(w, d), ceilingMat);
+    const isSkyBack = y > 20;
+    const c = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, d),
+      isSkyBack
+        ? new THREE.MeshBasicMaterial({ color: '#bae6fd', side: THREE.DoubleSide })
+        : ceilingMat
+    );
     c.rotation.x = Math.PI / 2;
     c.position.set(x, y, z);
     group.add(c);
@@ -414,7 +451,7 @@ export function buildStarlightMall(textures: MallTextures, config: MallConfig, m
 
   // Recessed fluorescent ceiling light troffers down every concourse
   for (let z = -120; z <= 64; z += 14) {
-    if (z > -24 && z < 32) continue; // open skylight atrium
+    if (z > -24 && z < 32) continue;
     const t = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.12, 0.65), lightStripMat);
     t.position.set(0, 12.0, z);
     group.add(t);
@@ -426,13 +463,27 @@ export function buildStarlightMall(textures: MallTextures, config: MallConfig, m
     group.add(t);
   }
 
-  // Food court vaulted skylight panel
-  const fcVault = new THREE.Mesh(new THREE.CylinderGeometry(20, 20, 42, 24, 1, true, 0, Math.PI), skylightGlassMat);
+  // Skylight end-cap half-disc lunettes closing both ends of the Atrium barrel vault cleanly
+  [-27, 35].forEach((vz) => {
+    const lunette = new THREE.Mesh(new THREE.CircleGeometry(24, 24, 0, Math.PI), skylightGlassMat);
+    lunette.position.set(0, 13.8, vz);
+    lunette.scale.set(1, 0.45, 1);
+    group.add(lunette);
+  });
+
+  // Food court vaulted skylight panel + end caps
+  const fcVault = new THREE.Mesh(new THREE.CylinderGeometry(20, 20, 44, 24, 1, true, 0, Math.PI), skylightGlassMat);
   fcVault.rotation.z = Math.PI / 2;
   fcVault.rotation.y = Math.PI / 2;
-  fcVault.position.set(0, 15.2, -76);
-  fcVault.scale.set(1, 0.35, 1);
+  fcVault.position.set(0, 12.2, -76);
+  fcVault.scale.set(1, 0.46, 1);
   group.add(fcVault);
+  [-98, -54].forEach((vz) => {
+    const fcCap = new THREE.Mesh(new THREE.CircleGeometry(20, 20, 0, Math.PI), skylightGlassMat);
+    fcCap.position.set(0, 12.2, vz);
+    fcCap.scale.set(1, 0.46, 1);
+    group.add(fcCap);
+  });
 
   // ── 8. GRAND CENTRAL TIERED FOUNTAIN ──
   const fGroup = new THREE.Group();
@@ -623,36 +674,120 @@ export function buildStarlightMall(textures: MallTextures, config: MallConfig, m
     group.add(b);
   });
 
-  // ── 12. MASSIVE FOOD COURT SEATING (28 tables + tray returns!) ──
-  const tableTopMat = new THREE.MeshStandardMaterial({ color: '#f5f0e6', roughness: 0.24 });
-  const chairMat = new THREE.MeshStandardMaterial({ color: '#9a3412', roughness: 0.48 });
+  // ── 12. UPGRADED 2008 FOOD COURT FURNITURE (Sculpted Chrome & Wood Tables/Chairs + Booths!) ──
+  const tableTopMat = new THREE.MeshStandardMaterial({ color: '#f3ede0', roughness: 0.22, metalness: 0.04 });
+  const woodSeatMat = new THREE.MeshStandardMaterial({ color: '#9c5a2d', roughness: 0.42, metalness: 0.05 });
+  const boothVinylMat = new THREE.MeshStandardMaterial({ color: '#7c2d12', roughness: 0.38, metalness: 0.08 });
+  const trayRedMat = new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.45 });
+
+  const buildDiningSet = (tx: number, tz: number, hasProps: boolean) => {
+    const set = new THREE.Group();
+    set.position.set(tx, 0, tz);
+
+    // Sculpted table: cross pedestal foot + chrome column + wood-banded rounded top
+    const footA = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.05, 0.14), graniteMat);
+    footA.position.y = 0.025;
+    set.add(footA);
+    const footB = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, 0.95), graniteMat);
+    footB.position.y = 0.025;
+    set.add(footB);
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.74, 14), chromeMat);
+    col.position.y = 0.4;
+    set.add(col);
+    const edgeRim = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.065, 28), woodSeatMat);
+    edgeRim.position.y = 0.76;
+    edgeRim.castShadow = true;
+    set.add(edgeRim);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(1.04, 1.04, 0.072, 28), tableTopMat);
+    top.position.y = 0.765;
+    top.receiveShadow = true;
+    set.add(top);
+
+    // Tabletop napkin dispenser & red food court tray
+    const napkin = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.16, 0.1), chromeMat);
+    napkin.position.set(0, 0.88, 0);
+    set.add(napkin);
+    if (hasProps) {
+      const tray = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.025, 0.3), trayRedMat);
+      tray.position.set(0.35, 0.81, 0.25);
+      tray.rotation.y = 0.4;
+      set.add(tray);
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.032, 0.14, 10), new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.4 }));
+      cup.position.set(0.42, 0.88, 0.2);
+      set.add(cup);
+    }
+
+    // 4 sculpted 2008 chrome-and-wood contoured chairs
+    for (let c = 0; c < 4; c++) {
+      const ang = (c / 4) * Math.PI * 2 + 0.45;
+      const chair = new THREE.Group();
+      chair.position.set(Math.cos(ang) * 1.46, 0, Math.sin(ang) * 1.46);
+      chair.lookAt(0, 0, 0);
+
+      // 4 tubular chrome legs
+      [[-0.19, -0.18], [0.19, -0.18], [-0.19, 0.18], [0.19, 0.18]].forEach(([lx, lz]) => {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.015, 0.45, 8), chromeMat);
+        leg.position.set(lx, 0.225, lz);
+        chair.add(leg);
+      });
+      // Contoured wood seat pan with beveled front edge
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.045, 0.44), woodSeatMat);
+      seat.position.set(0, 0.46, 0);
+      seat.castShadow = true;
+      chair.add(seat);
+      const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.03, 0.36), boothVinylMat);
+      cushion.position.set(0, 0.49, 0);
+      chair.add(cushion);
+
+      // Twin chrome backrest uprights + curved wooden lumbar panel
+      [-0.18, 0.18].forEach((bx) => {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.44, 8), chromeMat);
+        post.position.set(bx, 0.67, -0.19);
+        post.rotation.x = -0.14;
+        chair.add(post);
+      });
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.04), woodSeatMat);
+      back.position.set(0, 0.78, -0.22);
+      back.rotation.x = -0.14;
+      back.castShadow = true;
+      chair.add(back);
+
+      set.add(chair);
+    }
+
+    group.add(set);
+  };
+
   for (let row = 0; row < 4; row++) {
     for (let col = -3; col <= 3; col++) {
-      if (col === 0 && row % 2 === 0) continue; // wide clear center aisle to Cineplex!
-      const tx = col * 7.2;
-      const tz = -63 - row * 6.0;
-      const top = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.12, 0.09, 24), tableTopMat);
-      top.position.set(tx, 0.78, tz);
-      top.castShadow = true;
-      top.receiveShadow = true;
-      group.add(top);
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.22, 0.78, 12), metalMat);
-      leg.position.set(tx, 0.39, tz);
-      group.add(leg);
-      for (let c = 0; c < 4; c++) {
-        const ang = (c / 4) * Math.PI * 2 + 0.35;
-        const cx = tx + Math.cos(ang) * 1.42;
-        const cz = tz + Math.sin(ang) * 1.42;
-        const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.25, 0.07, 12), chairMat);
-        seat.position.set(cx, 0.46, cz);
-        group.add(seat);
-        const back = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.06), chairMat);
-        back.position.set(cx + Math.cos(ang) * 0.22, 0.66, cz + Math.sin(ang) * 0.22);
-        back.lookAt(tx, 0.66, tz);
-        group.add(back);
-      }
+      if (col === 0 && row % 2 === 0) continue; // wide clear promenade to Cineplex
+      buildDiningSet(col * 7.6, -62 - row * 6.2, (row + col) % 2 === 0);
     }
   }
+
+  // Padded vinyl diner booths flanking East & West edges of Food Court
+  [-36, 36].forEach((bx) => {
+    [-66, -74].forEach((bz) => {
+      const booth = new THREE.Group();
+      booth.position.set(bx, 0, bz);
+      [-1.1, 1.1].forEach((oz) => {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.46, 0.65), boothVinylMat);
+        seat.position.set(0, 0.23, oz);
+        booth.add(seat);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.96, 0.18), boothVinylMat);
+        back.position.set(0, 0.72, oz + (oz > 0 ? 0.26 : -0.26));
+        booth.add(back);
+      });
+      const tbl = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.07, 0.96), tableTopMat);
+      tbl.position.set(0, 0.78, 0);
+      booth.add(tbl);
+      const tCol = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.78, 10), chromeMat);
+      tCol.position.set(0, 0.39, 0);
+      booth.add(tCol);
+      group.add(booth);
+    });
+  });
+
   // Food court tray return / trash islands
   [[-24, -73], [24, -73]].forEach(([x, z]) => {
     const tr = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.15, 0.9), graniteMat);
@@ -736,18 +871,33 @@ export function buildStarlightMall(textures: MallTextures, config: MallConfig, m
     fascia.position.set(0, store.size[1] - 1.2, store.size[2] / 2 + 0.05);
     storeGroup.add(fascia);
 
-    const signTex = createSignTexture(
-      store.name.toUpperCase(),
-      hasMedia ? store.subtitle : 'OPENING SOON',
-      store.brandPrimary,
-      store.brandSecondary
-    );
-    const signBox = new THREE.Mesh(
-      new THREE.BoxGeometry(store.size[0] * 0.86, 1.85, 0.36),
-      new THREE.MeshStandardMaterial({ map: signTex, emissiveMap: signTex, emissive: '#ffffff', emissiveIntensity: 0.62, roughness: 0.18 })
-    );
-    signBox.position.set(0, store.size[1] - 1.15, store.size[2] / 2 + 0.56);
-    storeGroup.add(signBox);
+    const logoUrl = store.kind === 'food' ? LOGO_PATHS[store.id] : undefined;
+    if (logoUrl) {
+      const logoLoader = new THREE.TextureLoader();
+      const logoMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+      const signBox = new THREE.Mesh(new THREE.BoxGeometry(store.size[0] * 0.9, 2.35, 0.36), logoMat);
+      signBox.position.set(0, store.size[1] - 0.95, store.size[2] / 2 + 0.56);
+      storeGroup.add(signBox);
+      logoLoader.load(logoUrl, (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = Math.min(8, maxAnisotropy);
+        logoMat.map = tex;
+        logoMat.needsUpdate = true;
+      });
+    } else {
+      const signTex = createSignTexture(
+        store.name.toUpperCase(),
+        hasMedia ? store.subtitle : 'OPENING SOON',
+        store.brandPrimary,
+        store.brandSecondary
+      );
+      const signBox = new THREE.Mesh(
+        new THREE.BoxGeometry(store.size[0] * 0.86, 1.85, 0.36),
+        new THREE.MeshStandardMaterial({ map: signTex, emissiveMap: signTex, emissive: '#ffffff', emissiveIntensity: 0.62, roughness: 0.18 })
+      );
+      signBox.position.set(0, store.size[1] - 1.15, store.size[2] / 2 + 0.56);
+      storeGroup.add(signBox);
+    }
 
     if (store.kind === 'lease') {
       buildLeaseBay(store, storeGroup, metalMat);
@@ -756,9 +906,9 @@ export function buildStarlightMall(textures: MallTextures, config: MallConfig, m
     } else if (!hasMedia) {
       buildShutteredStore(store, storeGroup, interactables, wallMat, metalMat);
     } else if (store.kind === 'theater') {
-      buildTheaterInterior(store, storeGroup, textures, config, clerks, interactables, metalMat, lightStripMat, velvetMat);
+      buildTheaterInterior(store, storeGroup, textures, config, clerks, interactables, metalMat, lightStripMat, velvetMat, videosToDispose);
     } else if (store.kind === 'gallery') {
-      buildGalleryInterior(store, storeGroup, textures, config, clerks, interactables, metalMat, oakMat, maxAnisotropy);
+      buildGalleryInterior(store, storeGroup, textures, config, clerks, interactables, metalMat, oakMat, graniteMat, glassRailMat, maxAnisotropy, floorZones);
     } else if (store.kind === 'arcade') {
       buildArcadeInterior(store, storeGroup, textures, config, clerks, interactables, metalMat, lightStripMat);
     } else if (store.kind === 'clothing') {
@@ -773,7 +923,7 @@ export function buildStarlightMall(textures: MallTextures, config: MallConfig, m
     group.add(storeGroup);
   });
 
-  return { group, clerks, interactables, fountainWater, elevatorCab, fountainJet };
+  return { group, clerks, interactables, floorZones, fountainWater, elevatorCab, fountainJet, videosToDispose };
 }
 
 function buildGlassStorefront(w: number, h: number, d: number, g: THREE.Group, metalMat: THREE.Material, glassMat: THREE.Material) {
@@ -929,66 +1079,147 @@ function buildTheaterInterior(
   interactables: InteractableZone[],
   metalMat: THREE.Material,
   lightStripMat: THREE.Material,
-  velvetMat: THREE.Material
+  velvetMat: THREE.Material,
+  videosToDispose: HTMLVideoElement[]
 ) {
   const [w, h, d] = store.size;
   const floorMat = new THREE.MeshStandardMaterial({ map: textures.theaterCarpet, roughness: 0.9 });
   buildShellRoom(w, h, d, floorMat, velvetMat, g);
 
   const mediaFiles = store.mediaKey ? config.files[store.mediaKey] : [];
-  const runner = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.1, d - 6), lightStripMat);
+  // Respect Theater 3X > 1:20 filter when selecting in-world live screens
+  const playable = store.mediaKey === 'theater3X'
+    ? mediaFiles.filter((f) => f.duration === undefined || f.duration >= 80)
+    : mediaFiles;
+
+  // Grand glowing aisle strip + warm starlight ceiling sconces
+  const runner = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.1, d - 6), lightStripMat);
   runner.position.set(0, h - 2.6, -1);
   g.add(runner);
 
-  // Ticket kiosk & clerk
-  const kiosk = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.15, 1.2), new THREE.MeshStandardMaterial({ color: store.brandPrimary, roughness: 0.35 }));
-  kiosk.position.set(-5, 0.575, d / 2 - 4);
-  g.add(kiosk);
+  // Lobby ticket podium & elaborate Concession Stand (popcorn warmer + soda fountain + clerk)
+  const concession = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.15, 1.35), new THREE.MeshStandardMaterial({ color: store.brandPrimary, roughness: 0.32 }));
+  concession.position.set(0, 0.575, d / 2 - 4.2);
+  g.add(concession);
+  // Illuminated glass popcorn warmer case
+  const popCase = new THREE.Mesh(
+    new THREE.BoxGeometry(1.1, 1.1, 0.85),
+    new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#f59e0b', emissiveIntensity: 0.45, transparent: true, opacity: 0.72 })
+  );
+  popCase.position.set(-2.0, 1.7, d / 2 - 4.2);
+  g.add(popCase);
+  // Soda fountain block
+  const soda = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.95, 0.75), metalMat);
+  soda.position.set(2.0, 1.62, d / 2 - 4.2);
+  g.add(soda);
+
   if (store.clerkUniform) {
     const clerk = buildProceduralClerk(store.clerkUniform);
-    clerk.group.position.set(-5, 0, d / 2 - 5.2);
+    clerk.group.position.set(0, 0, d / 2 - 5.5);
     g.add(clerk.group);
     clerks.push(clerk);
   }
 
-  // ACCURATE 10-ROOM HALLWAY (5 doors left, 5 doors right)
+  // Shared plush cinema seat materials
+  const seatMat = new THREE.MeshStandardMaterial({ color: '#7f1d1d', roughness: 0.85 });
+  const riserMat = new THREE.MeshStandardMaterial({ color: '#18181f', roughness: 0.92 });
+  const roomDividerMat = new THREE.MeshStandardMaterial({ color: '#12101a', roughness: 0.9 });
+
+  // 10 ACTUAL WALK-IN SCREENING ROOMS (5 bays left, 5 bays right) with live screens & tiered velvet seats!
+  const bayWidth = 7.4;
+  const bayDepth = 4.5;
   for (let i = 0; i < 10; i++) {
     const isLeft = i < 5;
     const row = isLeft ? i : i - 5;
-    const zPos = 7.5 - row * 5.0;
-    const xPos = isLeft ? -w / 2 + 0.34 : w / 2 - 0.34;
+    const zCenter = 5.5 - row * 5.0;
+    const xWall = isLeft ? -w / 2 : w / 2;
     const roomNum = i + 1;
-    const assigned = mediaFiles[i % Math.max(1, mediaFiles.length)];
+    const assigned = playable.length > 0 ? playable[i % playable.length] : undefined;
+
+    const room = new THREE.Group();
+    room.position.set(isLeft ? xWall + bayWidth / 2 : xWall - bayWidth / 2, 0, zCenter);
+    room.rotation.y = isLeft ? Math.PI / 2 : -Math.PI / 2;
+
+    // Partition walls separating each screening room
+    [-bayDepth / 2, bayDepth / 2].forEach((ox) => {
+      const part = new THREE.Mesh(new THREE.BoxGeometry(0.18, 5.4, bayWidth), roomDividerMat);
+      part.position.set(ox, 2.7, 0);
+      room.add(part);
+    });
+
+    // Room number marquee above open doorway
     const doorTex = createRoomDoorTexture(
       roomNum,
       assigned ? assigned.name.replace(/\.[^.]+$/, '') : `Room ${roomNum}`,
       store.accentColor
     );
-
-    const door = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.3, 3.5),
-      new THREE.MeshStandardMaterial({ map: doorTex, emissiveMap: doorTex, emissive: '#ffffff', emissiveIntensity: 0.32 })
+    const marquee = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.6, 0.85),
+      new THREE.MeshBasicMaterial({ map: doorTex })
     );
-    door.position.set(xPos, 1.75, zPos);
-    door.rotation.y = isLeft ? Math.PI / 2 : -Math.PI / 2;
-    g.add(door);
+    marquee.position.set(0, 4.35, bayWidth / 2 - 0.1);
+    room.add(marquee);
 
-    const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 1.0), metalMat);
-    sconce.position.set(isLeft ? xPos + 0.2 : xPos - 0.2, 3.85, zPos);
-    g.add(sconce);
+    // Tiered stadium seating rows (3 rows × 4 plush crimson velvet seats facing the screen!)
+    for (let sRow = 0; sRow < 3; sRow++) {
+      const riserH = 0.22 + sRow * 0.24;
+      const rz = 0.9 + sRow * 0.95;
+      const riser = new THREE.Mesh(new THREE.BoxGeometry(bayDepth - 0.5, riserH, 0.9), riserMat);
+      riser.position.set(0, riserH / 2, rz);
+      room.add(riser);
+      for (let sc = 0; sc < 4; sc++) {
+        const sx = -1.25 + sc * 0.84;
+        const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.14, 0.48), seatMat);
+        cushion.position.set(sx, riserH + 0.34, rz);
+        room.add(cushion);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.14), seatMat);
+        back.position.set(sx, riserH + 0.62, rz + 0.2);
+        room.add(back);
+      }
+    }
 
-    const doorWorld = new THREE.Vector3(isLeft ? xPos + 2.4 : xPos - 2.4, 0, zPos)
+    // GIANT CINEMA SCREEN PLAYING REAL LIVE VIDEO!
+    let screenMat: THREE.Material;
+    if (assigned) {
+      const vid = document.createElement('video');
+      vid.src = assigned.url;
+      vid.muted = true;
+      vid.loop = true;
+      vid.playsInline = true;
+      vid.crossOrigin = 'anonymous';
+      vid.preload = 'metadata';
+      void vid.play().catch(() => {});
+      videosToDispose.push(vid);
+
+      const vTex = new THREE.VideoTexture(vid);
+      vTex.colorSpace = THREE.SRGBColorSpace;
+      screenMat = new THREE.MeshBasicMaterial({ map: vTex });
+    } else {
+      screenMat = new THREE.MeshBasicMaterial({ map: doorTex });
+    }
+
+    const screenFrame = new THREE.Mesh(new THREE.BoxGeometry(bayDepth - 0.45, 2.35, 0.14), metalMat);
+    screenFrame.position.set(0, 2.25, -bayWidth / 2 + 0.28);
+    room.add(screenFrame);
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(bayDepth - 0.68, 2.12), screenMat);
+    screen.position.set(0, 2.25, -bayWidth / 2 + 0.38);
+    room.add(screen);
+
+    g.add(room);
+
+    // Direct press [E] interaction inside/in front of each screening room for FULL AUDIO & controls
+    const doorWorld = new THREE.Vector3(isLeft ? xWall + bayWidth + 0.9 : xWall - bayWidth - 0.9, 0, zCenter)
       .applyAxisAngle(new THREE.Vector3(0, 1, 0), store.rotationY)
       .add(new THREE.Vector3(...store.position));
     interactables.push({
       position: doorWorld,
-      radius: 3.0,
+      radius: 3.4,
       target: {
         type: 'theater',
         mediaKey: store.mediaKey!,
         storeName: store.name,
         roomIndex: i,
-        label: `Enter ${store.name} — Auditorium ${roomNum}`,
+        label: `Watch in ${store.name} — Room ${roomNum}${assigned ? ` (${assigned.name.slice(0, 24)})` : ''}`,
       },
     });
   }
@@ -997,7 +1228,7 @@ function buildTheaterInterior(
   interactables.push({
     position: entWorld,
     radius: 5.5,
-    target: { type: 'theater', mediaKey: store.mediaKey!, storeName: store.name, label: `Browse ${store.name} (10 Rooms)` },
+    target: { type: 'theater', mediaKey: store.mediaKey!, storeName: store.name, label: `Browse ${store.name} (10 Live Rooms)` },
   });
 }
 
@@ -1010,56 +1241,163 @@ function buildGalleryInterior(
   interactables: InteractableZone[],
   metalMat: THREE.Material,
   oakMat: THREE.Material,
-  maxAnisotropy: number
+  graniteMat: THREE.Material,
+  glassRailMat: THREE.Material,
+  maxAnisotropy: number,
+  floorZones: FloorZone[]
 ) {
   const [w, h, d] = store.size;
   const floorMat = new THREE.MeshStandardMaterial({ map: textures.terrazzo, roughness: 0.16, metalness: 0.12 });
   const wallMat = new THREE.MeshStandardMaterial({ map: textures.galleryWall, roughness: 0.85 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: '#d4af37', roughness: 0.28, metalness: 0.86 });
   buildShellRoom(w, h, d, floorMat, wallMat, g);
 
   const files = store.mediaKey ? config.files[store.mediaKey] : [];
   const texLoader = new THREE.TextureLoader();
 
-  // Warm museum illumination + overhead track lights
-  const galleryLight = new THREE.PointLight('#fffaf0', 3.4, 52, 1.0);
-  galleryLight.position.set(0, h - 2.6, 0);
-  g.add(galleryLight);
+  // Warm multi-tier museum lighting + ceiling track spotlights
+  const lowerLight = new THREE.PointLight('#fffaf0', 3.6, 56, 1.0);
+  lowerLight.position.set(0, h - 2.2, 0);
+  g.add(lowerLight);
 
-  const trackMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.4, metalness: 0.7 });
-  const backTrack = new THREE.Mesh(new THREE.BoxGeometry(w - 5, 0.16, 0.18), trackMat);
-  backTrack.position.set(0, h - 2.9, -d / 2 + 2.8);
-  g.add(backTrack);
+  // Coffered overhead skylight glow frame
+  const coffer = new THREE.Mesh(
+    new THREE.BoxGeometry(16, 0.35, 16),
+    new THREE.MeshBasicMaterial({ color: '#fefce8' })
+  );
+  coffer.position.set(0, h - 0.3, 0);
+  g.add(coffer);
 
-  // Center freestanding exhibition divider wall (doubles hanging capacity cleanly!)
-  const divider = new THREE.Mesh(new THREE.BoxGeometry(14, 5.2, 0.65), wallMat);
-  divider.position.set(0, 2.6, 0);
+  // ── 2ND-FLOOR MUSEUM MEZZANINE BALCONY (Walkable via grand sweeping staircase!) ──
+  const mY = GALLERY_UPPER_Y;
+  const balcDepth = 7.2;
+  // Back balcony
+  const backSlab = new THREE.Mesh(new THREE.BoxGeometry(w - 0.4, 0.55, balcDepth), floorMat);
+  backSlab.position.set(0, mY, -d / 2 + balcDepth / 2);
+  g.add(backSlab);
+  const backRail = new THREE.Mesh(new THREE.BoxGeometry(w - 0.8, 1.15, 0.08), glassRailMat);
+  backRail.position.set(0, mY + 0.85, -d / 2 + balcDepth - 0.12);
+  g.add(backRail);
+  const backHand = new THREE.Mesh(new THREE.BoxGeometry(w - 0.8, 0.1, 0.14), goldMat);
+  backHand.position.set(0, mY + 1.45, -d / 2 + balcDepth - 0.12);
+  g.add(backHand);
+
+  // Left & Right upper galleries
+  [-w / 2 + balcDepth / 2, w / 2 - balcDepth / 2].forEach((sx, sIdx) => {
+    const sideSlab = new THREE.Mesh(new THREE.BoxGeometry(balcDepth, 0.55, d - balcDepth - 4), floorMat);
+    sideSlab.position.set(sx, mY, balcDepth / 2 - 2);
+    g.add(sideSlab);
+    const railX = sIdx === 0 ? sx + balcDepth / 2 - 0.12 : sx - balcDepth / 2 + 0.12;
+    const sRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.15, d - balcDepth - 4), glassRailMat);
+    sRail.position.set(railX, mY + 0.85, balcDepth / 2 - 2);
+    g.add(sRail);
+    const sHand = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, d - balcDepth - 4), goldMat);
+    sHand.position.set(railX, mY + 1.45, balcDepth / 2 - 2);
+    g.add(sHand);
+  });
+
+  // Grand architectural staircase rising along the right-front edge to the 2nd floor!
+  const stairW = 4.2;
+  const stairLen = 10.4;
+  const stairSteps = 18;
+  const stairX = 9.5;
+  const stairStartZ = 8.0;
+  const stairEndZ = stairStartZ - stairLen;
+  for (let s = 0; s < stairSteps; s++) {
+    const t = s / stairSteps;
+    const stepH = (t + 1 / stairSteps) * (mY + 0.25);
+    const step = new THREE.Mesh(new THREE.BoxGeometry(stairW, 0.28, stairLen / stairSteps + 0.08), oakMat);
+    step.position.set(stairX, stepH, stairStartZ - t * stairLen);
+    g.add(step);
+  }
+  [-stairW / 2, stairW / 2].forEach((ox) => {
+    const sGlass = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.0, Math.hypot(stairLen, mY)), glassRailMat);
+    sGlass.position.set(stairX + ox, mY / 2 + 0.7, (stairStartZ + stairEndZ) / 2);
+    sGlass.rotation.x = Math.atan2(mY, stairLen);
+    g.add(sGlass);
+  });
+
+  // Helper to convert local gallery XZ bounds into world-space FloorZones
+  const addLocalZone = (lx0: number, lx1: number, lz0: number, lz1: number, hFn: (lx: number, lz: number) => number) => {
+    const rot = store.rotationY;
+    const cos = Math.cos(rot);
+    const sin = Math.sin(rot);
+    const sx = store.position[0];
+    const sz = store.position[2];
+    const corners = [
+      [lx0, lz0], [lx1, lz0], [lx0, lz1], [lx1, lz1],
+    ].map(([lx, lz]) => [sx + lx * cos + lz * sin, sz - lx * sin + lz * cos]);
+    const minX = Math.min(...corners.map((c) => c[0]));
+    const maxX = Math.max(...corners.map((c) => c[0]));
+    const minZ = Math.min(...corners.map((c) => c[1]));
+    const maxZ = Math.max(...corners.map((c) => c[1]));
+    floorZones.push({
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      heightFn: (wx, wz) => {
+        const dx = wx - sx;
+        const dz = wz - sz;
+        const lx = dx * cos - dz * sin;
+        const lz = dx * sin + dz * cos;
+        return hFn(lx, lz);
+      },
+    });
+  };
+  // Stair ramp height zone
+  addLocalZone(stairX - stairW / 2 - 0.3, stairX + stairW / 2 + 0.3, stairEndZ - 0.6, stairStartZ + 0.6, (_lx, lz) => {
+    const t = Math.max(0, Math.min(1, (stairStartZ - lz) / stairLen));
+    return t * (mY + 0.28);
+  });
+  // Back 2nd-floor balcony zone
+  addLocalZone(-w / 2, w / 2, -d / 2, -d / 2 + balcDepth, () => mY + 0.28);
+  // Left & Right 2nd-floor balcony zones
+  addLocalZone(-w / 2, -w / 2 + balcDepth, -d / 2, d / 2 - 2, () => mY + 0.28);
+  addLocalZone(w / 2 - balcDepth, w / 2, -d / 2, d / 2 - 2, () => mY + 0.28);
+
+  // Centerpiece octagonal sculpture pedestal + modern metallic torus sculpture + velvet stanchions
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.35, 1.1, 8), graniteMat);
+  ped.position.set(0, 0.55, 1);
+  g.add(ped);
+  const sculpt = new THREE.Mesh(new THREE.TorusKnotGeometry(0.95, 0.24, 64, 14), goldMat);
+  sculpt.position.set(0, 2.35, 1);
+  g.add(sculpt);
+
+  // Museum center partition monoliths & viewing benches
+  const divider = new THREE.Mesh(new THREE.BoxGeometry(10, 4.4, 0.55), wallMat);
+  divider.position.set(-4.5, 2.2, -5.5);
   g.add(divider);
-
-  // Viewing benches
-  [-6.5, 6.5].forEach((bz) => {
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.48, 1.4), new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.65 }));
-    bench.position.set(0, 0.24, bz);
+  [-8.0, 8.0].forEach((bz) => {
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.48, 1.25), new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.6 }));
+    bench.position.set(-3, 0.24, bz);
     g.add(bench);
   });
 
-  // Reception desk + clerk
+  // Reception desk & clerk
   const desk = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.05, 1.2), oakMat);
-  desk.position.set(-9, 0.525, d / 2 - 4.5);
+  desk.position.set(-10, 0.525, d / 2 - 4.2);
   g.add(desk);
   if (store.clerkUniform) {
     const clerk = buildProceduralClerk(store.clerkUniform);
-    clerk.group.position.set(-9, 0, d / 2 - 5.7);
+    clerk.group.position.set(-10, 0, d / 2 - 5.4);
     g.add(clerk.group);
     clerks.push(clerk);
   }
 
-  // Exact aspect-ratio-locked hanging spots (back wall, side walls, AND both sides of divider wall!)
+  // Hang up to 42 SHARP, ASPECT-RATIO-LOCKED artworks across Ground Floor AND 2nd-Floor Mezzanine!
   const spots: { pos: [number, number, number]; rotY: number; maxW: number; maxH: number }[] = [];
-  for (let i = 0; i < 6; i++) spots.push({ pos: [-13 + i * 5.2, 3.6, -d / 2 + 0.34], rotY: 0, maxW: 4.4, maxH: 3.8 });
-  for (let i = 0; i < 6; i++) spots.push({ pos: [-w / 2 + 0.34, 3.6, -12 + i * 4.8], rotY: Math.PI / 2, maxW: 4.0, maxH: 3.6 });
-  for (let i = 0; i < 6; i++) spots.push({ pos: [w / 2 - 0.34, 3.6, -12 + i * 4.8], rotY: -Math.PI / 2, maxW: 4.0, maxH: 3.6 });
-  for (let i = 0; i < 3; i++) spots.push({ pos: [-4.4 + i * 4.4, 2.8, 0.38], rotY: 0, maxW: 3.6, maxH: 3.0 });
-  for (let i = 0; i < 3; i++) spots.push({ pos: [-4.4 + i * 4.4, 2.8, -0.38], rotY: Math.PI, maxW: 3.6, maxH: 3.0 });
+  // Ground floor walls
+  for (let i = 0; i < 6; i++) spots.push({ pos: [-13 + i * 5.2, 2.8, -d / 2 + 0.34], rotY: 0, maxW: 4.3, maxH: 3.4 });
+  for (let i = 0; i < 6; i++) spots.push({ pos: [-w / 2 + 0.34, 2.8, -12 + i * 4.8], rotY: Math.PI / 2, maxW: 3.9, maxH: 3.3 });
+  for (let i = 0; i < 6; i++) spots.push({ pos: [w / 2 - 0.34, 2.8, -12 + i * 4.8], rotY: -Math.PI / 2, maxW: 3.9, maxH: 3.3 });
+  // Monolith divider (both sides)
+  for (let i = 0; i < 2; i++) spots.push({ pos: [-6.8 + i * 4.6, 2.4, -5.18], rotY: 0, maxW: 3.8, maxH: 3.0 });
+  for (let i = 0; i < 2; i++) spots.push({ pos: [-6.8 + i * 4.6, 2.4, -5.82], rotY: Math.PI, maxW: 3.8, maxH: 3.0 });
+  // 2ND FLOOR Mezzanine Gallery walls!
+  for (let i = 0; i < 6; i++) spots.push({ pos: [-13 + i * 5.2, mY + 2.85, -d / 2 + 0.34], rotY: 0, maxW: 4.3, maxH: 3.4 });
+  for (let i = 0; i < 6; i++) spots.push({ pos: [-w / 2 + 0.34, mY + 2.85, -12 + i * 4.8], rotY: Math.PI / 2, maxW: 3.9, maxH: 3.3 });
+  for (let i = 0; i < 6; i++) spots.push({ pos: [w / 2 - 0.34, mY + 2.85, -12 + i * 4.8], rotY: -Math.PI / 2, maxW: 3.9, maxH: 3.3 });
 
   const frameMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.35, metalness: 0.45 });
   const matteMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.92 });
@@ -1116,7 +1454,7 @@ function buildGalleryInterior(
   interactables.push({
     position: entWorld,
     radius: 7.5,
-    target: { type: 'gallery', mediaKey: store.mediaKey!, storeName: store.name, label: `View ${store.name} Exhibition (${files.length} works)` },
+    target: { type: 'gallery', mediaKey: store.mediaKey!, storeName: store.name, label: `View ${store.name} Exhibition (${files.length} works, 2 Floors)` },
   });
 }
 

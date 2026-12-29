@@ -3,7 +3,7 @@ import { MALL_BOUNDS } from '../data/mallLayout';
 import type { ClothingCategory, ClothingItem, FitTuning, InteractionTarget, MallConfig } from '../types';
 import { CharacterRig } from './characterSystem';
 import type { AnimatedClerk } from './clerkBuilder';
-import { buildStarlightMall, type InteractableZone } from './mallBuilder';
+import { buildStarlightMall, type FloorZone, type InteractableZone } from './mallBuilder';
 import { loadMallTextures } from './textures';
 
 export interface EngineCallbacks {
@@ -20,6 +20,8 @@ export class MallEngine {
   private character = new CharacterRig();
   private clerks: AnimatedClerk[] = [];
   private interactables: InteractableZone[] = [];
+  private floorZones: FloorZone[] = [];
+  private videosToDispose: HTMLVideoElement[] = [];
   private fountainWater?: THREE.Mesh;
   private fountainJet?: THREE.Mesh;
   private elevatorCab?: THREE.Group;
@@ -90,6 +92,8 @@ export class MallEngine {
     this.scene.add(built.group);
     this.clerks = built.clerks;
     this.interactables = built.interactables;
+    this.floorZones = built.floorZones;
+    this.videosToDispose = built.videosToDispose;
     this.fountainWater = built.fountainWater;
     this.fountainJet = built.fountainJet;
     this.elevatorCab = built.elevatorCab;
@@ -219,6 +223,20 @@ export class MallEngine {
       this.character.root.rotation.y = Math.atan2(move.x, move.z);
     }
 
+    // Smoothly elevate character when walking up gallery stairs or across 2nd-floor mezzanine balconies!
+    const px = this.character.root.position.x;
+    const pz = this.character.root.position.z;
+    let targetGroundY = 0;
+    for (const fz of this.floorZones) {
+      if (px >= fz.minX && px <= fz.maxX && pz >= fz.minZ && pz <= fz.maxZ) {
+        const hy = fz.heightFn(px, pz);
+        if (hy > targetGroundY && Math.abs(hy - this.character.root.position.y) < 1.8) {
+          targetGroundY = hy;
+        }
+      }
+    }
+    this.character.root.position.y += (targetGroundY - this.character.root.position.y) * Math.min(1, delta * 14);
+
     this.character.update(delta, isMoving);
 
     // Subtle fountain ripple shimmer & jet pulse
@@ -243,10 +261,10 @@ export class MallEngine {
 
     // Camera positioning
     if (this.firstPerson) {
-      const eyePos = new THREE.Vector3(pPos.x, 1.56, pPos.z);
+      const eyePos = new THREE.Vector3(pPos.x, pPos.y + 1.56, pPos.z);
       const lookAt = new THREE.Vector3(
         pPos.x - Math.sin(this.yaw) * Math.cos(this.pitch),
-        1.56 - Math.sin(this.pitch),
+        pPos.y + 1.56 - Math.sin(this.pitch),
         pPos.z - Math.cos(this.yaw) * Math.cos(this.pitch)
       );
       this.camera.position.lerp(eyePos, 0.35);
@@ -260,7 +278,7 @@ export class MallEngine {
       );
       const targetCamPos = pPos.clone().add(camOffset);
       this.camera.position.lerp(targetCamPos, 0.16);
-      this.camera.lookAt(pPos.x, 1.38, pPos.z);
+      this.camera.lookAt(pPos.x, pPos.y + 1.38, pPos.z);
     }
 
     // Check zone name
@@ -293,6 +311,11 @@ export class MallEngine {
 
   public dispose() {
     cancelAnimationFrame(this.rafId);
+    for (const v of this.videosToDispose) {
+      v.pause();
+      v.src = '';
+    }
+    this.videosToDispose = [];
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
