@@ -30,14 +30,20 @@ function probeVideoDuration(url: string): Promise<number | undefined> {
   return new Promise((resolve) => {
     const v = document.createElement('video');
     v.preload = 'metadata';
-    v.src = url;
+    let settled = false;
+    const timer = window.setTimeout(() => done(undefined), 1500);
     const done = (dur?: number) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      v.onloadedmetadata = null;
+      v.onerror = null;
       v.src = '';
       resolve(dur);
     };
     v.onloadedmetadata = () => done(isFinite(v.duration) ? v.duration : undefined);
     v.onerror = () => done(undefined);
-    setTimeout(() => done(undefined), 3000);
+    v.src = url;
   });
 }
 
@@ -55,7 +61,7 @@ function fileMatchesSlot(key: StoreMediaKey, file: File): boolean {
     case 'theaterPrime':
     case 'showShrine':
     case 'shorts':
-      return type.startsWith('video/') || /\.(mp4|webm|mov|mkv|m4v|avi)$/.test(lower);
+      return type.startsWith('video/') || /\.(mp4|webm|mov|mkv|m4v|avi|wmv|flv|ogv|mpg|mpeg|ts|3gp)$/.test(lower);
     case 'gameGuys':
       return /\.(gba|zip)$/.test(lower);
     case 'gameGold':
@@ -104,33 +110,24 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ initialConfig, onEnter
     });
   };
 
-  const handleFolderPick = async (key: StoreMediaKey, fileList: FileList | null) => {
+  const handleFolderPick = (key: StoreMediaKey, fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    const entries: MediaFileEntry[] = [];
     const list = Array.from(fileList).filter((f) => fileMatchesSlot(key, f));
 
     // Extract selected folder name if provided by webkitdirectory
     const firstRelPath = (fileList[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
     const folderName = firstRelPath.includes('/') ? firstRelPath.split('/')[0] : '';
 
-    for (let i = 0; i < list.length; i++) {
-      const f = list[i];
-      const url = URL.createObjectURL(f);
-      let duration: number | undefined;
-      if (key === 'theater3X' && (f.type.startsWith('video/') || /\.(mp4|webm|mov|mkv|m4v|avi)$/i.test(f.name))) {
-        duration = await probeVideoDuration(url);
-      }
-      entries.push({
-        id: `${key}_${i}_${f.name}`,
-        name: f.name,
-        url,
-        size: f.size,
-        mimeType: f.type,
-        duration,
-        file: f,
-      });
-    }
+    const entries: MediaFileEntry[] = list.map((f, i) => ({
+      id: `${key}_${i}_${f.name}`,
+      name: f.name,
+      url: URL.createObjectURL(f),
+      size: f.size,
+      mimeType: f.type,
+      file: f,
+    }));
 
+    // Update UI immediately so large Theater 3X folders never look frozen/ignored
     setConfig((prev) => ({
       ...prev,
       files: { ...prev.files, [key]: entries },
@@ -139,6 +136,36 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ initialConfig, onEnter
         [key]: folderName ? `${folderName}/ (${entries.length} matching)` : `${entries.length} file(s) loaded`,
       },
     }));
+
+    // Probe Theater 3X video runtimes asynchronously in small batches
+    if (key === 'theater3X' && entries.length > 0) {
+      let cursor = 0;
+      const concurrency = 4;
+      const runWorker = async () => {
+        while (cursor < entries.length) {
+          const entry = entries[cursor++];
+          const dur = await probeVideoDuration(entry.url);
+          if (dur !== undefined) {
+            setConfig((prev) => {
+              const current = prev.files.theater3X;
+              if (!current.some((item) => item.id === entry.id)) return prev;
+              return {
+                ...prev,
+                files: {
+                  ...prev.files,
+                  theater3X: current.map((item) =>
+                    item.id === entry.id ? { ...item, duration: dur } : item
+                  ),
+                },
+              };
+            });
+          }
+        }
+      };
+      for (let w = 0; w < Math.min(concurrency, entries.length); w++) {
+        void runWorker();
+      }
+    }
   };
 
   return (
@@ -273,7 +300,10 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ initialConfig, onEnter
                         type="file"
                         multiple
                         {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
-                        onChange={(e) => handleFolderPick(slot.key, e.target.files)}
+                        onChange={(e) => {
+                          handleFolderPick(slot.key, e.target.files);
+                          e.target.value = '';
+                        }}
                       />
                     </label>
                   </div>
