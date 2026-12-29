@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import type { CharacterUpload, ClothingCategory, ClothingItem, FitTuning } from '../types';
-import { getFabricTexture } from './textures';
+import { getFabricRoughnessTexture, getFabricTexture } from './textures';
 
 type BoneRole = 'head' | 'neck' | 'torso' | 'arm' | 'hand' | 'hips' | 'thigh' | 'shin' | 'foot' | 'other';
 
@@ -384,45 +384,49 @@ export class CharacterRig {
     const liftedBase = liftDarkHex(item.colorHex);
     const tex = getFabricTexture(item.materialStyle, liftedBase, item.accentHex);
     const bump = getFabricBumpTexture();
+    const roughMap = getFabricRoughnessTexture(item.materialStyle);
 
     const props: THREE.MeshStandardMaterialParameters = {
       map: tex,
       bumpMap: bump,
-      bumpScale: 0.008,
+      bumpScale: 0.009,
+      roughnessMap: roughMap,
       color: '#ffffff',
       side: THREE.DoubleSide,
-      roughness: 0.72,
-      metalness: 0.06,
+      roughness: 1.0,
+      metalness: 0.03,
       polygonOffset: true,
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
     };
     switch (item.materialStyle) {
-      case 'leather': props.roughness = 0.28; props.metalness = 0.2; break;
-      case 'satin': props.roughness = 0.34; props.metalness = 0.24; break;
-      case 'velvet': props.roughness = 0.88; props.metalness = 0.06; break;
-      case 'denim': props.roughness = 0.86; props.metalness = 0.04; props.bumpScale = 0.014; break;
-      case 'lace': props.roughness = 0.65; props.transparent = true; props.opacity = 0.92; break;
-      case 'metal': props.roughness = 0.16; props.metalness = 0.94; props.color = item.accentHex; break;
-      case 'knit': props.roughness = 0.88; props.metalness = 0.02; props.bumpScale = 0.016; break;
+      case 'leather': props.roughness = 0.85; props.metalness = 0.14; props.bumpScale = 0.014; break;
+      case 'satin': props.roughness = 0.88; props.metalness = 0.16; props.bumpScale = 0.004; break;
+      case 'velvet': props.roughness = 1.0; props.metalness = 0.04; props.bumpScale = 0.012; break;
+      case 'denim': props.roughness = 0.96; props.metalness = 0.02; props.bumpScale = 0.016; break;
+      case 'lace': props.roughness = 0.92; props.transparent = true; props.opacity = 0.92; break;
+      case 'metal': props.roughness = 0.55; props.metalness = 0.92; props.color = item.accentHex; break;
+      case 'knit': props.roughness = 1.0; props.metalness = 0.02; props.bumpScale = 0.018; break;
     }
     return new THREE.MeshStandardMaterial(props);
   }
 
   /**
    * Builds a PERFECT skin-hugging, 100%-animation-synced garment by cloning the character's own
-   * geometry & bone weights, filtering strictly to the garment's anatomical vertices, and
-   * extruding slightly outward along each vertex's own normal!
+   * geometry & bone weights, filtering strictly to anatomical vertices, slicing straddling triangles
+   * cleanly along exact horizontal/curved hemline planes (ZERO sawtooth edges!), and dropping stray
+   * disconnected floating triangle islands!
    */
   private buildConformalGarment(
     cat: ClothingCategory,
     item: ClothingItem,
     mat: THREE.Material,
     predicate: (yFrac: number, x: number, z: number, role: BoneRole, armW: number) => boolean,
-    extrudeDist: number
+    extrudeDist: number,
+    clipBounds?: { minYFn?: (x: number, z: number) => number; maxYFn?: (x: number, z: number) => number }
   ): THREE.Object3D[] {
     const out: THREE.Object3D[] = [];
-    const easeOffset = Math.max(0.0025, extrudeDist + (this.fitTuning.ease - 1.0) * 0.045);
+    const easeOffset = Math.max(0.003, extrudeDist + (this.fitTuning.ease - 1.0) * 0.042);
     const dy = this.fitTuning.offsetY;
 
     for (const src of this.sourceMeshes) {
@@ -430,17 +434,28 @@ export class CharacterRig {
       const srcGeom = src.mesh.geometry;
       const posAttr = srcGeom.attributes.position;
       const normAttr = srcGeom.attributes.normal;
+      const uvAttr = srcGeom.attributes.uv;
+      const sIdxAttr = srcGeom.attributes.skinIndex;
+      const sWAttr = srcGeom.attributes.skinWeight;
       if (!posAttr) continue;
 
       const count = posAttr.count;
-      const keepVert = new Uint8Array(count);
       const hasRoles = src.isSkinned && src.vertexRoles.some((r) => r !== 'other');
 
+      const sVec = new THREE.Vector3();
+      src.mesh.getWorldScale(sVec);
+      const avgWorldScale = Math.max(0.0001, (Math.abs(sVec.x) + Math.abs(sVec.y) + Math.abs(sVec.z)) / 3);
+      const localExtrude = easeOffset / avgWorldScale;
+
+      // Determine vertices strictly eligible by bone-role / horizontal anatomy (ignoring min/max Y when clipping!)
+      const keepVert = new Uint8Array(count);
+      const yFracArr = new Float32Array(count);
       for (let i = 0; i < count; i++) {
         const px = src.posedPositions[i * 3];
         const py = src.posedPositions[i * 3 + 1] + dy;
         const pz = src.posedPositions[i * 3 + 2];
         const yFrac = py / this.height;
+        yFracArr[i] = yFrac;
         const role: BoneRole = hasRoles ? src.vertexRoles[i] : 'other';
         const armW = hasRoles ? src.armWeights[i] : 0;
         if (predicate(yFrac, px, pz, role, armW)) {
@@ -448,71 +463,204 @@ export class CharacterRig {
         }
       }
 
-      // Keep triangles where ALL 3 vertices belong to this garment region (crisp clean seams!)
-      const newIndices: number[] = [];
-      for (let t = 0; t < src.indices.length; t += 3) {
-        const a = src.indices[t];
-        const b = src.indices[t + 1];
-        const c = src.indices[t + 2];
-        if (keepVert[a] && keepVert[b] && keepVert[c]) {
-          newIndices.push(a, b, c);
-        }
+      // Dynamic output buffers supporting exact edge-split seam vertices!
+      const outPos: number[] = [];
+      const outNorm: number[] = [];
+      const outUv: number[] = [];
+      const outSkinIdx: number[] = [];
+      const outSkinW: number[] = [];
+
+      interface ClippedVert {
+        px: number; py: number; pz: number; // local space (extruded)
+        wx: number; wy: number; wz: number; // posed modelGroup-local space (for seam height math!)
+        nx: number; ny: number; nz: number;
+        u: number; v: number;
+        si: [number, number, number, number];
+        sw: [number, number, number, number];
       }
-      if (newIndices.length < 18) continue;
 
-      // Clone geometry so original character mesh & materials stay 100% untouched
-      const gClone = srcGeom.clone();
-      // Clear any inherited multi-material groups so our filtered index buffer renders 100% intact
-      gClone.clearGroups();
-      const cPos = gClone.attributes.position as THREE.BufferAttribute;
-      const cNorm = normAttr ? (gClone.attributes.normal as THREE.BufferAttribute) : null;
+      const makeVert = (idx: number): ClippedVert => {
+        let nx = 0, ny = 1, nz = 0;
+        if (normAttr) {
+          const rx = normAttr.getX(idx), ry = normAttr.getY(idx), rz = normAttr.getZ(idx);
+          const len = Math.hypot(rx, ry, rz);
+          if (isFinite(len) && len > 1e-5) { nx = rx / len; ny = ry / len; nz = rz / len; }
+        }
+        const px = posAttr.getX(idx) + nx * localExtrude;
+        const py = posAttr.getY(idx) + ny * localExtrude;
+        const pz = posAttr.getZ(idx) + nz * localExtrude;
+        const wx = src.posedPositions[idx * 3];
+        const wy = src.posedPositions[idx * 3 + 1] + dy;
+        const wz = src.posedPositions[idx * 3 + 2];
+        const u = uvAttr ? uvAttr.getX(idx) : wx * 3.5;
+        const v = uvAttr ? uvAttr.getY(idx) : wy * 3.5;
+        const si: [number, number, number, number] = sIdxAttr
+          ? [sIdxAttr.getX(idx), sIdxAttr.getY(idx), sIdxAttr.getZ(idx), sIdxAttr.getW(idx)]
+          : [0, 0, 0, 0];
+        const sw: [number, number, number, number] = sWAttr
+          ? [sWAttr.getX(idx), sWAttr.getY(idx), sWAttr.getZ(idx), sWAttr.getW(idx)]
+          : [1, 0, 0, 0];
+        return { px, py, pz, wx, wy, wz, nx, ny, nz, u, v, si, sw };
+      };
 
-      // Compute uniform scale of source mesh so local-space normal extrusion equals true world meters!
-      const sVec = new THREE.Vector3();
-      src.mesh.getWorldScale(sVec);
-      const avgWorldScale = Math.max(0.0001, (Math.abs(sVec.x) + Math.abs(sVec.y) + Math.abs(sVec.z)) / 3);
-      const localExtrude = easeOffset / avgWorldScale;
+      const lerpVert = (a: ClippedVert, b: ClippedVert, t: number): ClippedVert => {
+        const nx = a.nx + (b.nx - a.nx) * t;
+        const ny = a.ny + (b.ny - a.ny) * t;
+        const nz = a.nz + (b.nz - a.nz) * t;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        // Blend dominant skin influences cleanly from closer endpoint
+        const dom = t < 0.5 ? a : b;
+        return {
+          px: a.px + (b.px - a.px) * t,
+          py: a.py + (b.py - a.py) * t,
+          pz: a.pz + (b.pz - a.pz) * t,
+          wx: a.wx + (b.wx - a.wx) * t,
+          wy: a.wy + (b.wy - a.wy) * t,
+          wz: a.wz + (b.wz - a.wz) * t,
+          nx: nx / len,
+          ny: ny / len,
+          nz: nz / len,
+          u: a.u + (b.u - a.u) * t,
+          v: a.v + (b.v - a.v) * t,
+          si: dom.si,
+          sw: dom.sw,
+        };
+      };
 
-      if (cNorm) {
-        for (let i = 0; i < count; i++) {
-          if (!keepVert[i]) continue;
-          const nx = cNorm.getX(i), ny = cNorm.getY(i), nz = cNorm.getZ(i);
-          const nLen = Math.hypot(nx, ny, nz);
-          if (!isFinite(nLen) || nLen < 1e-5) continue;
-          const px = cPos.getX(i) + (nx / nLen) * localExtrude;
-          const py = cPos.getY(i) + (ny / nLen) * localExtrude;
-          const pz = cPos.getZ(i) + (nz / nLen) * localExtrude;
-          if (isFinite(px) && isFinite(py) && isFinite(pz)) {
-            cPos.setXYZ(i, px, py, pz);
+      // Sutherland-Hodgman polygon clipper against signed distance fn d(v) >= 0
+      const clipPoly = (poly: ClippedVert[], distFn: (v: ClippedVert) => number): ClippedVert[] => {
+        if (poly.length < 3) return [];
+        const res: ClippedVert[] = [];
+        for (let i = 0; i < poly.length; i++) {
+          const cur = poly[i];
+          const prev = poly[(i + poly.length - 1) % poly.length];
+          const dc = distFn(cur);
+          const dp = distFn(prev);
+          const cIn = dc >= 0;
+          const pIn = dp >= 0;
+          if (cIn) {
+            if (!pIn) {
+              const t = dp / (dp - dc);
+              res.push(lerpVert(prev, cur, Math.max(0, Math.min(1, t))));
+            }
+            res.push(cur);
+          } else if (pIn) {
+            const t = dp / (dp - dc);
+            res.push(lerpVert(prev, cur, Math.max(0, Math.min(1, t))));
           }
         }
-        cPos.needsUpdate = true;
-      }
+        return res;
+      };
 
-      // Auto-tile UVs nicely if missing
-      if (!gClone.attributes.uv) {
-        const uvs = new Float32Array(count * 2);
-        for (let i = 0; i < count; i++) {
-          uvs[i * 2] = src.posedPositions[i * 3] * 3.5;
-          uvs[i * 2 + 1] = src.posedPositions[i * 3 + 1] * 3.5;
+      const pushVert = (v: ClippedVert) => {
+        outPos.push(v.px, v.py, v.pz);
+        outNorm.push(v.nx, v.ny, v.nz);
+        outUv.push(v.u, v.v);
+        if (src.isSkinned) {
+          outSkinIdx.push(v.si[0], v.si[1], v.si[2], v.si[3]);
+          outSkinW.push(v.sw[0], v.sw[1], v.sw[2], v.sw[3]);
         }
-        gClone.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      };
+
+      for (let t = 0; t < src.indices.length; t += 3) {
+        const ia = src.indices[t];
+        const ib = src.indices[t + 1];
+        const ic = src.indices[t + 2];
+        // Allow straddling triangles ONLY when at least 2 of 3 vertices belong to this garment zone
+        const inCount = keepVert[ia] + keepVert[ib] + keepVert[ic];
+        if (inCount < 3) continue;
+
+        let poly: ClippedVert[] = [makeVert(ia), makeVert(ib), makeVert(ic)];
+        if (clipBounds?.minYFn) {
+          const fn = clipBounds.minYFn;
+          poly = clipPoly(poly, (v) => v.wy / this.height - fn(v.wx, v.wz));
+        }
+        if (clipBounds?.maxYFn && poly.length >= 3) {
+          const fn = clipBounds.maxYFn;
+          poly = clipPoly(poly, (v) => fn(v.wx, v.wz) - v.wy / this.height);
+        }
+        if (poly.length < 3) continue;
+
+        for (let k = 1; k < poly.length - 1; k++) {
+          pushVert(poly[0]);
+          pushVert(poly[k]);
+          pushVert(poly[k + 1]);
+        }
       }
 
-      gClone.setIndex(newIndices);
+      const triCount = Math.floor(outPos.length / 9);
+      if (triCount < 6) continue;
+
+      // Connected-component pruning by quantized vertex key to remove stray floating triangle slivers!
+      const parent = new Int32Array(triCount);
+      for (let i = 0; i < triCount; i++) parent[i] = i;
+      const find = (x: number): number => {
+        while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+        return x;
+      };
+      const union = (a: number, b: number) => {
+        const ra = find(a), rb = find(b);
+        if (ra !== rb) parent[ra] = rb;
+      };
+      const vertToTri = new Map<string, number>();
+      for (let ti = 0; ti < triCount; ti++) {
+        for (let c = 0; c < 3; c++) {
+          const o = (ti * 3 + c) * 3;
+          const key = `${Math.round(outPos[o] * 500)},${Math.round(outPos[o + 1] * 500)},${Math.round(outPos[o + 2] * 500)}`;
+          const prev = vertToTri.get(key);
+          if (prev !== undefined) union(ti, prev);
+          else vertToTri.set(key, ti);
+        }
+      }
+      const compSizes = new Map<number, number>();
+      let maxComp = 0;
+      for (let ti = 0; ti < triCount; ti++) {
+        const r = find(ti);
+        const s = (compSizes.get(r) ?? 0) + 1;
+        compSizes.set(r, s);
+        if (s > maxComp) maxComp = s;
+      }
+      const minKeepComp = Math.max(8, Math.floor(maxComp * 0.08));
+
+      const fPos: number[] = [];
+      const fNorm: number[] = [];
+      const fUv: number[] = [];
+      const fSI: number[] = [];
+      const fSW: number[] = [];
+      for (let ti = 0; ti < triCount; ti++) {
+        if ((compSizes.get(find(ti)) ?? 0) < minKeepComp) continue;
+        for (let c = 0; c < 3; c++) {
+          const vi = ti * 3 + c;
+          fPos.push(outPos[vi * 3], outPos[vi * 3 + 1], outPos[vi * 3 + 2]);
+          fNorm.push(outNorm[vi * 3], outNorm[vi * 3 + 1], outNorm[vi * 3 + 2]);
+          fUv.push(outUv[vi * 2], outUv[vi * 2 + 1]);
+          if (src.isSkinned) {
+            fSI.push(outSkinIdx[vi * 4], outSkinIdx[vi * 4 + 1], outSkinIdx[vi * 4 + 2], outSkinIdx[vi * 4 + 3]);
+            fSW.push(outSkinW[vi * 4], outSkinW[vi * 4 + 1], outSkinW[vi * 4 + 2], outSkinW[vi * 4 + 3]);
+          }
+        }
+      }
+      if (fPos.length < 18) continue;
+
+      const gClean = new THREE.BufferGeometry();
+      gClean.setAttribute('position', new THREE.Float32BufferAttribute(fPos, 3));
+      gClean.setAttribute('normal', new THREE.Float32BufferAttribute(fNorm, 3));
+      gClean.setAttribute('uv', new THREE.Float32BufferAttribute(fUv, 2));
+      if (src.isSkinned && sIdxAttr && sWAttr) {
+        gClean.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(fSI, 4));
+        gClean.setAttribute('skinWeight', new THREE.Float32BufferAttribute(fSW, 4));
+      }
 
       let garmentMesh: THREE.Mesh;
       if (src.isSkinned) {
         const origSkin = src.mesh as THREE.SkinnedMesh;
-        const gSkin = new THREE.SkinnedMesh(gClone, mat);
-        // Preserve bindMode & bind to the EXACT SAME LIVE SKELETON & bindMatrix!
+        const gSkin = new THREE.SkinnedMesh(gClean, mat);
         gSkin.bindMode = origSkin.bindMode;
         gSkin.bind(origSkin.skeleton, origSkin.bindMatrix);
-        // Parent alongside the original SkinnedMesh so world transforms match identically!
         origSkin.parent?.add(gSkin);
         garmentMesh = gSkin;
       } else {
-        garmentMesh = new THREE.Mesh(gClone, mat);
+        garmentMesh = new THREE.Mesh(gClean, mat);
         src.mesh.parent?.add(garmentMesh);
         garmentMesh.position.copy(src.mesh.position);
         garmentMesh.rotation.copy(src.mesh.rotation);
@@ -525,6 +673,103 @@ export class CharacterRig {
       garmentMesh.name = `garment_${cat}_${item.id}`;
       out.push(garmentMesh);
     }
+    return out;
+  }
+
+  /** Builds real rounded sculpted sneakers / boots (NOT shrink-wrapped bare toes!) */
+  private buildSculptedShoes(item: ClothingItem, mat: THREE.Material, isBoot: boolean): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [];
+    const soleMat = new THREE.MeshStandardMaterial({ color: item.storeId === 'raven_thorn' ? '#18181b' : '#f1f5f9', roughness: 0.78 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: item.accentHex, roughness: 0.5 });
+
+    // Measure left & right foot footprints in posed modelGroup-local space
+    const leftPts: THREE.Vector3[] = [];
+    const rightPts: THREE.Vector3[] = [];
+    for (const src of this.sourceMeshes) {
+      if (src.isAccessoryOrHair) continue;
+      const n = src.posedPositions.length / 3;
+      for (let i = 0; i < n; i++) {
+        const x = src.posedPositions[i * 3];
+        const y = src.posedPositions[i * 3 + 1];
+        const z = src.posedPositions[i * 3 + 2];
+        if (y <= this.height * 0.068) {
+          if (x >= 0) leftPts.push(new THREE.Vector3(x, y, z));
+          else rightPts.push(new THREE.Vector3(x, y, z));
+        }
+      }
+    }
+
+    const createOneShoe = (pts: THREE.Vector3[], sideLabel: string) => {
+      if (pts.length < 4) return;
+      const box = new THREE.Box3().setFromPoints(pts);
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      box.getCenter(center);
+      box.getSize(size);
+
+      const shoeW = Math.max(0.088, size.x * 1.16);
+      const shoeL = Math.max(0.225, size.z * 1.15);
+      const soleH = isBoot ? 0.036 : 0.028;
+
+      const shape = new THREE.Shape();
+      const hw = shoeW / 2;
+      const hl = shoeL / 2;
+      shape.moveTo(0, -hl);
+      shape.bezierCurveTo(hw * 0.9, -hl, hw, -hl * 0.35, hw * 0.98, hl * 0.45);
+      shape.bezierCurveTo(hw * 0.95, hl * 1.02, hw * 0.45, hl, 0, hl);
+      shape.bezierCurveTo(-hw * 0.45, hl, -hw * 0.95, hl * 1.02, -hw * 0.98, hl * 0.45);
+      shape.bezierCurveTo(-hw, -hl * 0.35, -hw * 0.9, -hl, 0, -hl);
+
+      const sg = new THREE.Group();
+      sg.name = `shoe_${sideLabel}_${item.id}`;
+      sg.position.set(center.x, Math.max(0, box.min.y) + this.fitTuning.offsetY, center.z);
+
+      // Thick rubber sole
+      const soleGeo = new THREE.ExtrudeGeometry(shape, { depth: soleH, bevelEnabled: true, bevelThickness: 0.005, bevelSize: 0.004, bevelSegments: 2 });
+      soleGeo.rotateX(-Math.PI / 2);
+      const sole = new THREE.Mesh(soleGeo, soleMat);
+      sole.castShadow = true;
+      sg.add(sole);
+
+      // Rounded shoe upper (contoured vamp & toe box covering toes cleanly!)
+      const upperGeo = new THREE.ExtrudeGeometry(shape, { depth: isBoot ? 0.145 : 0.072, bevelEnabled: true, bevelThickness: 0.014, bevelSize: -0.005, bevelSegments: 3 });
+      upperGeo.rotateX(-Math.PI / 2);
+      const upper = new THREE.Mesh(upperGeo, mat);
+      upper.position.y = soleH;
+      upper.castShadow = true;
+      sg.add(upper);
+
+      // Rounded front toe bumper dome
+      const toeDome = new THREE.Mesh(new THREE.SphereGeometry(hw * 0.92, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), mat);
+      toeDome.scale.set(1.0, 0.72, 1.35);
+      toeDome.position.set(0, soleH + 0.02, hl * 0.36);
+      sg.add(toeDome);
+
+      // Accent stripe / lacing panel across top of foot
+      for (let l = 0; l < 3; l++) {
+        const lace = new THREE.Mesh(new THREE.BoxGeometry(shoeW * 0.52, 0.008, 0.014), trimMat);
+        lace.position.set(0, soleH + 0.088, hl * 0.16 - l * 0.032);
+        lace.rotation.x = 0.25;
+        sg.add(lace);
+      }
+
+      // Boot shaft or sneaker ankle collar
+      const shaftH = isBoot ? 0.18 : 0.045;
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(hw * 0.64, hw * 0.72, shaftH, 18), mat);
+      shaft.position.set(0, soleH + 0.075 + shaftH / 2, -hl * 0.22);
+      shaft.castShadow = true;
+      sg.add(shaft);
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(hw * 0.66, 0.011, 8, 18), trimMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.set(0, soleH + 0.075 + shaftH, -hl * 0.22);
+      sg.add(collar);
+
+      this.wardrobeGroup.add(sg);
+      out.push(sg);
+    };
+
+    createOneShoe(leftPts, 'L');
+    createOneShoe(rightPts, 'R');
     return out;
   }
 
@@ -583,93 +828,116 @@ export class CharacterRig {
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
             if (armW > 0.25) return false;
             if (role !== 'other' && role !== 'hips' && role !== 'thigh') return false;
-            return y >= 0.415 && y <= 0.545 && Math.abs(x) < 0.205;
-          }, 0.004)
+            return y >= 0.39 && y <= 0.565 && Math.abs(x) < 0.215;
+          }, 0.0045, {
+            minYFn: () => 0.415,
+            maxYFn: () => 0.542,
+          })
         );
       }
 
       if (cat === 'bras') {
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-            if (armW > 0.28) return false;
-            if (role !== 'other' && role !== 'torso') return false;
-            return y >= 0.645 && y <= 0.745 && Math.abs(x) < 0.19;
-          }, 0.005)
+            const onChestCore = Math.abs(x) < 0.145 && y >= 0.63;
+            if (!onChestCore && armW > 0.32) return false;
+            if (!onChestCore && role !== 'other' && role !== 'torso') return false;
+            return y >= 0.62 && y <= 0.78 && Math.abs(x) < 0.195;
+          }, 0.0055, {
+            minYFn: () => 0.645,
+            maxYFn: (x, z) => z > 0.03 ? 0.752 - Math.max(0, 0.025 - Math.abs(x) * 0.22) : 0.758,
+          })
         );
       }
 
       if (cat === 'shirts_blouses') {
         const longSleeve = /long|flannel|raglan|bell-sleeve|mesh/.test(lowName);
         pushAll(
-          this.buildConformalGarment(cat, item, mat, (y, x, z, role, armW) => {
-            if (role === 'head' || role === 'neck' || role === 'hips' || role === 'thigh' || role === 'shin' || role === 'foot' || role === 'hand') return false;
-            // Clean curved neckline scoop in front!
-            const neckCut = z > 0.04 ? 0.775 - (0.04 - Math.min(0.04, Math.abs(x) * 0.3)) : 0.79;
-            if (y < 0.56 || y > neckCut) return false;
-            if (!longSleeve && armW > 0.48) return false;
-            if (role === 'arm' && !longSleeve && y < 0.66) return false;
-            if (role === 'other' && Math.abs(x) > (longSleeve ? 0.28 : 0.195)) return false;
+          this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
+            if (role === 'head' || role === 'hips' || role === 'thigh' || role === 'shin' || role === 'foot' || role === 'hand') return false;
+            // Protect upper chest & collarbone from arm/clavicle weight bleed (fixes left-strap notch!)
+            const onCoreTorso = Math.abs(x) < 0.148 && y >= 0.52 && y <= 0.81;
+            if (y < 0.515 || y > 0.815) return false;
+            if (!onCoreTorso) {
+              if (!longSleeve && armW > 0.56) return false;
+              if (role === 'arm' && !longSleeve && y < 0.65) return false;
+              if (role === 'other' && Math.abs(x) > (longSleeve ? 0.29 : 0.205)) return false;
+            }
             return true;
-          }, 0.0085)
+          }, 0.009, {
+            minYFn: () => 0.542,
+            maxYFn: (x, z) => {
+              // Crisp symmetric curved crew/scoop neckline!
+              if (z > 0.04) return 0.772 - Math.max(0, 0.036 - Math.abs(x) * 0.34);
+              return 0.788;
+            },
+          })
         );
       }
 
       if (cat === 'hoodies_coats') {
         const isCoat = /coat|trench|duster|parka|cloak/.test(lowName);
+        const minY = isCoat ? 0.365 : 0.515;
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role) => {
             if (role === 'head' || role === 'hand' || role === 'shin' || role === 'foot') return false;
-            const minY = isCoat ? 0.36 : 0.51;
-            if (y < minY || y > 0.805) return false;
+            if (y < minY - 0.03 || y > 0.825) return false;
             if (role === 'other' && Math.abs(x) > 0.30) return false;
             return true;
-          }, 0.0145)
+          }, 0.0155, {
+            minYFn: () => minY,
+            maxYFn: () => 0.802,
+          })
         );
       }
 
       if (cat === 'pants_skirts') {
         const isSkirt = /skirt|kilt/.test(lowName);
         if (isSkirt) {
-          const minY = lowName.includes('maxi') ? 0.14 : lowName.includes('midi') ? 0.26 : 0.35;
+          const minY = lowName.includes('maxi') ? 0.145 : lowName.includes('midi') ? 0.265 : 0.355;
           pushAll(
             this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-              if (armW > 0.22 || role === 'hand' || role === 'arm' || role === 'head' || role === 'foot') return false;
-              return y >= minY && y <= 0.585 && Math.abs(x) < 0.24;
-            }, 0.012)
+              if (armW > 0.25 || role === 'hand' || role === 'arm' || role === 'head' || role === 'foot') return false;
+              return y >= minY - 0.03 && y <= 0.60 && Math.abs(x) < 0.24;
+            }, 0.0125, {
+              minYFn: () => minY,
+              maxYFn: () => 0.568,
+            })
           );
         } else {
-          // Pants: STRICTLY hips + thighs + shins — ZERO arms/hands so hand NEVER rips holes in hip!
+          // Pants: razor-straight horizontal waistband & ankle cuffs via exact plane clipping!
           pushAll(
             this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-              if (armW > 0.25 || role === 'hand' || role === 'arm' || role === 'torso' || role === 'head' || role === 'foot') return false;
-              if (y < 0.068 || y > 0.58) return false;
+              if (armW > 0.28 || role === 'hand' || role === 'arm' || role === 'torso' || role === 'head' || role === 'foot') return false;
+              if (y < 0.045 || y > 0.60) return false;
               if (role === 'other' && Math.abs(x) > 0.215 && y > 0.38) return false;
               return true;
-            }, 0.0085)
+            }, 0.0085, {
+              minYFn: () => 0.078,
+              maxYFn: () => 0.564,
+            })
           );
         }
       }
 
       if (cat === 'dresses') {
         pushAll(
-          this.buildConformalGarment(cat, item, mat, (y, x, z, role, armW) => {
-            if (armW > 0.3 || role === 'hand' || role === 'arm' || role === 'head' || role === 'foot') return false;
-            const neckCut = z > 0.04 ? 0.77 : 0.785;
-            if (y < 0.24 || y > neckCut) return false;
-            if (role === 'other' && Math.abs(x) > 0.22) return false;
+          this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
+            const onCoreTorso = Math.abs(x) < 0.148 && y >= 0.62;
+            if (!onCoreTorso && (armW > 0.35 || role === 'hand' || role === 'arm' || role === 'head' || role === 'foot')) return false;
+            if (y < 0.21 || y > 0.81) return false;
+            if (role === 'other' && Math.abs(x) > 0.23) return false;
             return true;
-          }, 0.0105)
+          }, 0.011, {
+            minYFn: () => 0.245,
+            maxYFn: (x, z) => (z > 0.04 ? 0.772 - Math.max(0, 0.032 - Math.abs(x) * 0.32) : 0.788),
+          })
         );
       }
 
       if (cat === 'shoes') {
         const isBoot = lowName.includes('boot');
-        pushAll(
-          this.buildConformalGarment(cat, item, mat, (y, _x, _z, role, armW) => {
-            if (armW > 0.1 || role === 'hand' || role === 'arm' || role === 'torso' || role === 'head') return false;
-            return y >= -0.02 && y <= (isBoot ? 0.22 : 0.092);
-          }, 0.009)
-        );
+        pushAll(this.buildSculptedShoes(item, mat, isBoot));
       }
 
       if (cat === 'piercings') {
@@ -707,7 +975,7 @@ export class CharacterRig {
       }
     });
 
-    console.info('[CharacterRig] Applied SkinnedMesh garments', {
+    console.info('[CharacterRig] Applied tailored clipped garments', {
       items: categories.filter((c) => equipped[c]),
       meshesCreated: this.attachedGarments.length,
     });

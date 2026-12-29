@@ -4,13 +4,14 @@ import { MALL_BOUNDS } from '../data/mallLayout';
 import type { ClothingCategory, ClothingItem, FitTuning, InteractionTarget, MallConfig } from '../types';
 import { CharacterRig } from './characterSystem';
 import type { AnimatedClerk } from './clerkBuilder';
-import { buildStarlightMall, type FloorZone, type InteractableZone, type NpcShopper, type PrivacyDoor } from './mallBuilder';
+import { buildStarlightMall, type FloorZone, type GalleryElevatorInfo, type InteractableZone, type NpcShopper, type PrivacyDoor, type TheaterSeat } from './mallBuilder';
 import { createPrivacyDoorTexture, loadMallTextures } from './textures';
 
 export interface EngineCallbacks {
   onInteractChange?: (target: InteractionTarget | null) => void;
   onZoneChange?: (zoneName: string) => void;
   onPlayerCoords?: (x: number, z: number, yaw: number) => void;
+  onSeatChange?: (seat: TheaterSeat | null) => void;
 }
 
 export class MallEngine {
@@ -27,6 +28,9 @@ export class MallEngine {
   private privacyDoors: PrivacyDoor[] = [];
   private interactables: InteractableZone[] = [];
   private floorZones: FloorZone[] = [];
+  private seats: TheaterSeat[] = [];
+  private galleryElevators: GalleryElevatorInfo[] = [];
+  private activeSeat: TheaterSeat | null = null;
   private videosToDispose: HTMLVideoElement[] = [];
   private fountainWater?: THREE.Mesh;
   private fountainJet?: THREE.Mesh;
@@ -108,6 +112,8 @@ export class MallEngine {
     this.privacyDoors = built.privacyDoors;
     this.interactables = built.interactables;
     this.floorZones = built.floorZones;
+    this.seats = built.seats;
+    this.galleryElevators = built.galleryElevators;
     this.videosToDispose = built.videosToDispose;
     this.fountainWater = built.fountainWater;
     this.fountainJet = built.fountainJet;
@@ -120,6 +126,36 @@ export class MallEngine {
 
     this.bindEvents();
     this.animate();
+  }
+
+  public sitOnSeat(seatId: string) {
+    const seat = this.seats.find((s) => s.id === seatId);
+    if (!seat) return;
+    this.activeSeat = seat;
+    this.character.root.position.copy(seat.seatPos);
+    this.character.root.rotation.y = seat.facingYaw + Math.PI;
+    this.yaw = seat.facingYaw;
+    this.pitch = -0.08; // gently tilt up toward the giant widescreen movie screen!
+    this.callbacks.onSeatChange?.(seat);
+  }
+
+  public standUp() {
+    if (!this.activeSeat) return;
+    const sp = this.activeSeat.standPos;
+    this.character.root.position.set(sp.x, 0, sp.z);
+    this.activeSeat = null;
+    this.pitch = 0.14;
+    this.callbacks.onSeatChange?.(null);
+  }
+
+  public rideGalleryElevator(galleryId: string, floorIdx: number) {
+    const elev = this.galleryElevators.find((e) => e.id === galleryId);
+    if (!elev) return;
+    if (this.activeSeat) this.standUp();
+    const target = elev.landPos(floorIdx);
+    this.character.root.position.copy(target);
+    this.yaw = elev.facingYaw;
+    this.character.root.rotation.y = elev.facingYaw + Math.PI;
   }
 
   public toggleDoor(doorId: string) {
@@ -165,6 +201,7 @@ export class MallEngine {
   }
 
   public teleportTo(x: number, z: number, facingYaw = 0) {
+    if (this.activeSeat) this.standUp();
     this.character.root.position.set(x, 0, z);
     this.yaw = facingYaw;
     this.character.root.rotation.y = facingYaw + Math.PI;
@@ -223,13 +260,16 @@ export class MallEngine {
   };
 
   private getZoneName(x: number, y: number, z: number): string {
+    if (this.activeSeat) {
+      return `${this.activeSeat.storeName} — Screen ${this.activeSeat.roomIndex + 1} (${this.activeSeat.rowLabel})`;
+    }
     if (z < -148) return 'Multiplex Auditorium Wing (40 Rooms)';
     if (z < -112) return 'Starlight Cineplex Grand Lobby';
     if (z < -58) return 'Food Court Pavilion';
     if (z < -28 && x <= 82) return 'North Storefront Concourse';
     if (x > 82 && Math.abs(z) > 10 && Math.abs(z) < 66) {
       const museum = z < 0 ? 'Gallari X' : 'Gallari';
-      const levelIdx = Math.max(0, Math.min(4, Math.round(-y / 5.4)));
+      const levelIdx = Math.max(0, Math.min(8, Math.round(-y / 5.4)));
       const levelLabel = levelIdx === 0 ? '1F' : `B${levelIdx}`;
       return `${museum} Underground Museum — ${levelLabel}`;
     }
@@ -252,7 +292,7 @@ export class MallEngine {
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     const move = new THREE.Vector3();
 
-    if (!this.pausedInput) {
+    if (!this.pausedInput && !this.activeSeat) {
       if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) move.add(forward);
       if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) move.sub(forward);
       if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) move.add(right);
@@ -261,7 +301,7 @@ export class MallEngine {
       if (this.keys.has('KeyR')) this.yaw -= delta * 1.8;
     }
 
-    const isMoving = move.lengthSq() > 0.001;
+    const isMoving = !this.activeSeat && move.lengthSq() > 0.001;
     if (isMoving) {
       move.normalize();
       const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 26.0 : 12.5;
@@ -285,28 +325,31 @@ export class MallEngine {
       this.character.root.rotation.y = Math.atan2(move.x, move.z);
     }
 
-    // Smoothly track elevation across 1F and all 5 underground gallery levels (1F=0, B1=-5.4, B2=-10.8, B3=-16.2, B4=-21.6)
+    // Smoothly track elevation across 1F and all 9 underground gallery levels (1F=0 .. B8=-43.2)
     const px = this.character.root.position.x;
     const pz = this.character.root.position.z;
     const curY = this.character.root.position.y;
-    let bestGroundY: number | null = null;
-    let bestDist = Infinity;
-    for (const fz of this.floorZones) {
-      if (px >= fz.minX && px <= fz.maxX && pz >= fz.minZ && pz <= fz.maxZ) {
-        const hy = fz.heightFn(px, pz);
-        const dist = Math.abs(hy - curY);
-        if (dist < 2.8 && dist < bestDist) {
-          bestDist = dist;
-          bestGroundY = hy;
+    const inUndergroundGallery = px > 82 && px < 138 && Math.abs(pz) > 10 && Math.abs(pz) < 66;
+
+    if (!this.activeSeat) {
+      let bestGroundY: number | null = null;
+      let bestDist = Infinity;
+      for (const fz of this.floorZones) {
+        if (px >= fz.minX && px <= fz.maxX && pz >= fz.minZ && pz <= fz.maxZ) {
+          const hy = fz.heightFn(px, pz);
+          const dist = Math.abs(hy - curY);
+          if (dist < 2.8 && dist < bestDist) {
+            bestDist = dist;
+            bestGroundY = hy;
+          }
         }
       }
+      const targetGroundY = bestGroundY !== null ? bestGroundY : (inUndergroundGallery ? curY : 0);
+      this.character.root.position.y += (targetGroundY - curY) * Math.min(1, delta * 14);
     }
-    const inUndergroundGallery = px > 82 && px < 138 && Math.abs(pz) > 10 && Math.abs(pz) < 66;
-    const targetGroundY = bestGroundY !== null ? bestGroundY : (inUndergroundGallery ? curY : 0);
-    this.character.root.position.y += (targetGroundY - curY) * Math.min(1, delta * 14);
 
     // Keep underground gallery air crisp and fog-free so distant artworks stay sharp
-    const targetFogDensity = inUndergroundGallery && this.character.root.position.y < -1.5 ? 0.0005 : 0.0022;
+    const targetFogDensity = inUndergroundGallery && this.character.root.position.y < -1.5 ? 0.0004 : 0.0022;
     this.fog.density += (targetFogDensity - this.fog.density) * Math.min(1, delta * 5);
 
     // Smoothly swing privacy doors open / closed
@@ -348,8 +391,22 @@ export class MallEngine {
       c.head.rotation.y = Math.sin(elapsed * 0.7 + c.phase) * 0.16;
     }
 
-    // Camera positioning
-    if (this.firstPerson) {
+    // Camera positioning (cinematic theater screen view when seated!)
+    if (this.activeSeat) {
+      const eyeHeight = pPos.y + 1.28;
+      const eyePos = new THREE.Vector3(
+        pPos.x + Math.sin(this.yaw) * 0.12,
+        eyeHeight,
+        pPos.z + Math.cos(this.yaw) * 0.12
+      );
+      const lookAt = new THREE.Vector3(
+        pPos.x - Math.sin(this.yaw) * Math.cos(this.pitch) * 14,
+        eyeHeight - Math.sin(this.pitch) * 14,
+        pPos.z - Math.cos(this.yaw) * Math.cos(this.pitch) * 14
+      );
+      this.camera.position.lerp(eyePos, 0.18);
+      this.camera.lookAt(lookAt);
+    } else if (this.firstPerson) {
       const eyePos = new THREE.Vector3(pPos.x, pPos.y + 1.56, pPos.z);
       const lookAt = new THREE.Vector3(
         pPos.x - Math.sin(this.yaw) * Math.cos(this.pitch),

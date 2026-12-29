@@ -545,3 +545,337 @@ export function getFabricTexture(style: string, baseHex: string, accentHex: stri
   fabricCache.set(key, tex);
   return tex;
 }
+
+const roughCache = new Map<string, THREE.CanvasTexture>();
+export function getFabricRoughnessTexture(style: string): THREE.CanvasTexture {
+  const cached = roughCache.get(style);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const base = style === 'leather' ? 115 : style === 'satin' ? 132 : style === 'metal' ? 52 : style === 'velvet' ? 235 : 212;
+  ctx.fillStyle = `rgb(${base},${base},${base})`;
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let y = 0; y < 256; y += 4) {
+    for (let x = 0; x < 256; x += 4) {
+      const jitter = ((x * 13 + y * 7) % 28) - 14;
+      const v = Math.max(25, Math.min(252, base + jitter));
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, 4, 4);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(5, 5);
+  tex.colorSpace = THREE.NoColorSpace;
+  roughCache.set(style, tex);
+  return tex;
+}
+
+export function createAtmScreenTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 256;
+  cv.height = 256;
+  const ctx = cv.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, '#0284c7');
+  g.addColorStop(1, '#0f172a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(0, 0, 256, 44);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 22px "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('STARLIGHT BANK ATM', 128, 29);
+  ctx.fillStyle = '#e0f2fe';
+  ctx.font = 'bold 20px "Segoe UI", sans-serif';
+  ctx.fillText('WELCOME!', 128, 92);
+  ctx.font = '600 15px monospace';
+  ctx.fillStyle = '#bae6fd';
+  ctx.fillText('• FAST CASH $40', 128, 134);
+  ctx.fillText('• WITHDRAWAL', 128, 162);
+  ctx.fillText('• BALANCE INQUIRY', 128, 190);
+  ctx.fillStyle = '#4ade80';
+  ctx.fillRect(36, 214, 184, 24);
+  ctx.fillStyle = '#052e16';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText('INSERT CHIP CARD', 128, 231);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createExitSignTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 256;
+  cv.height = 96;
+  const ctx = cv.getContext('2d')!;
+  ctx.fillStyle = '#18181b';
+  ctx.fillRect(0, 0, 256, 96);
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(6, 6, 244, 84);
+  ctx.shadowColor = '#ef4444';
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = '#ff4444';
+  ctx.font = 'bold 62px "Arial", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('EXIT', 128, 50);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createWetFloorTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 256;
+  cv.height = 384;
+  const ctx = cv.getContext('2d')!;
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(0, 0, 256, 384);
+  ctx.fillStyle = '#111827';
+  ctx.fillRect(0, 0, 256, 18);
+  ctx.fillRect(0, 366, 256, 18);
+  // Red caution triangle
+  ctx.strokeStyle = '#dc2626';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.moveTo(128, 52);
+  ctx.lineTo(206, 186);
+  ctx.lineTo(50, 186);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.fillStyle = '#111827';
+  ctx.beginPath();
+  ctx.arc(124, 108, 12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(118, 122, 16, 32);
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 42px "Arial", sans-serif';
+  ctx.fillText('CAUTION', 128, 248);
+  ctx.font = 'bold 34px "Arial", sans-serif';
+  ctx.fillText('WET FLOOR', 128, 302);
+  ctx.font = '600 18px "Arial", sans-serif';
+  ctx.fillText('CUIDADO', 128, 340);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createArcadeMarqueeTexture(title: string, system: 'gba' | 'nds', index: number): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 512;
+  cv.height = 128;
+  const ctx = cv.getContext('2d')!;
+  const palettes: [string, string, string][] = system === 'gba'
+    ? [['#0f172a', '#0284c7', '#67e8f9'], ['#1e1b4b', '#7c3aed', '#f472b6'], ['#052e16', '#16a34a', '#fde047'], ['#450a0a', '#ea580c', '#fef08a']]
+    : [['#27272a', '#d97706', '#fde047'], ['#1e1b4b', '#2563eb', '#a5f3fc'], ['#4a044e', '#e11d48', '#fecdd3'], ['#042f2e', '#0d9488', '#fef08a']];
+  const [a, b, fg] = palettes[index % palettes.length];
+  const g = ctx.createLinearGradient(0, 0, 512, 128);
+  g.addColorStop(0, a);
+  g.addColorStop(0.5, b);
+  g.addColorStop(1, a);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.strokeStyle = fg;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(6, 6, 500, 116);
+  ctx.shadowColor = fg;
+  ctx.shadowBlur = 14;
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 34px "Trebuchet MS", Arial, sans-serif';
+  const clean = title.replace(/\.(gba|nds|zip)$/i, '').toUpperCase().slice(0, 20);
+  ctx.fillText(clean, 256, 56);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = fg;
+  ctx.font = 'bold 17px monospace';
+  ctx.fillText(system === 'gba' ? 'GAME BOY ADVANCE • 25¢ PLAY' : 'NINTENDO DS DUAL • 50¢ PLAY', 256, 98);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+export function createArcadeCoinDoorTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 256;
+  cv.height = 256;
+  const ctx = cv.getContext('2d')!;
+  ctx.fillStyle = '#111318';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, 236, 236);
+  // Two glowing amber 25c coin reject buttons
+  [78, 178].forEach((cx) => {
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(cx - 24, 52, 48, 56);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = 'bold 20px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('25¢', cx, 87);
+    ctx.fillStyle = '#09090b';
+    ctx.fillRect(cx - 18, 140, 36, 42);
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(cx - 18, 140, 36, 42);
+  });
+  // Speaker vents at bottom
+  ctx.fillStyle = '#020617';
+  for (let y = 204; y < 236; y += 8) ctx.fillRect(42, y, 172, 4);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createFridgeDoorTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 256;
+  cv.height = 512;
+  const ctx = cv.getContext('2d')!;
+  ctx.fillStyle = '#dbeafe';
+  ctx.fillRect(0, 0, 256, 512);
+  const colors = ['#dc2626', '#2563eb', '#16a34a', '#ea580c', '#7c3aed', '#0284c7', '#eab308'];
+  for (let row = 0; row < 5; row++) {
+    const sy = 56 + row * 90;
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(10, sy + 56, 236, 8);
+    for (let col = 0; col < 6; col++) {
+      const bx = 20 + col * 37;
+      ctx.fillStyle = colors[(row + col) % colors.length];
+      ctx.fillRect(bx, sy, 28, 54);
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.fillRect(bx + 4, sy + 8, 6, 38);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(bx + 8, sy - 6, 12, 6);
+    }
+  }
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(7, 7, 242, 498);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createConcessionMenuTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 1024;
+  cv.height = 256;
+  const ctx = cv.getContext('2d')!;
+  ctx.fillStyle = '#190814';
+  ctx.fillRect(0, 0, 1024, 256);
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(8, 8, 1008, 240);
+  ctx.fillStyle = '#fde047';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 46px "Trebuchet MS", Arial, sans-serif';
+  ctx.fillText('CONCESSIONS • FRESH HOT POPCORN', 512, 56);
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 28px monospace';
+  const items = [
+    ['LG POPCORN ... $5.75', 'LG SODA ....... $4.25'],
+    ['MED POPCORN .. $4.75', 'ICEE SLUSHY ... $4.50'],
+    ['NACHOS ....... $4.95', 'BOXED CANDY ... $3.25'],
+  ];
+  items.forEach(([l, r], i) => {
+    ctx.fillStyle = i % 2 === 0 ? '#f8fafc' : '#fecdd3';
+    ctx.fillText(l, 70, 118 + i * 48);
+    ctx.fillText(r, 560, 118 + i * 48);
+  });
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createDirectoryMapTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 1024;
+  cv.height = 512;
+  const ctx = cv.getContext('2d')!;
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, 1024, 512);
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(24, 24, 976, 464);
+  // Stylized mall cross plan
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(420, 72, 184, 380); // North-South
+  ctx.fillRect(140, 210, 744, 110); // East-West
+  // Anchor blocks
+  const drawBlock = (x: number, y: number, w: number, h: number, col: string, lbl: string) => {
+    ctx.fillStyle = col;
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 20px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(lbl, x + w / 2, y + h / 2 + 7);
+  };
+  drawBlock(280, 48, 464, 58, '#9f1239', '40-SCREEN CINEPLEX (NORTH)');
+  drawBlock(380, 126, 264, 56, '#b45309', 'FOOD COURT');
+  drawBlock(64, 184, 160, 160, '#0284c7', 'ARCADES');
+  drawBlock(800, 184, 160, 160, '#9333ea', '1F–B8 GALLERY');
+  drawBlock(320, 386, 175, 72, '#18181b', 'RAVEN & THORN');
+  drawBlock(529, 386, 175, 72, '#1d4ed8', 'HARBOR & COAST');
+  // You are here marker
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.arc(512, 265, 16, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fef08a';
+  ctx.font = 'bold 16px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('YOU ARE HERE', 512, 298);
+  ctx.fillStyle = '#fde047';
+  ctx.font = 'bold 26px "Trebuchet MS", sans-serif';
+  ctx.fillText('STARLIGHT PLAZA • 2008 DIRECTORY', 512, 360);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createElevatorPanelTexture(accent: string): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 256;
+  cv.height = 512;
+  const ctx = cv.getContext('2d')!;
+  ctx.fillStyle = '#18181b';
+  ctx.fillRect(0, 0, 256, 512);
+  ctx.strokeStyle = '#d4af37';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(8, 8, 240, 496);
+  ctx.fillStyle = accent;
+  ctx.font = 'bold 24px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('EXPRESS LIFT', 128, 48);
+  ctx.fillStyle = '#fef08a';
+  ctx.font = 'bold 34px monospace';
+  ctx.fillText('1F ↕ B8', 128, 96);
+  const labels = ['1F', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8'];
+  labels.forEach((lbl, idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const bx = 56 + col * 92;
+    const by = 148 + row * 72;
+    ctx.strokeStyle = '#d4af37';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(bx + 26, by, 26, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.fillText(lbl, bx + 26, by + 7);
+  });
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+

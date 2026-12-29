@@ -128,7 +128,9 @@ export type InteractionTarget =
   | { type: 'clothing'; storeId: ClothingStoreId; label: string }
   | { type: 'food'; storeId: FoodStoreId; label: string }
   | { type: 'theater'; mediaKey: StoreMediaKey; storeName: string; label: string; roomIndex?: number }
+  | { type: 'seat'; seatId: string; mediaKey: StoreMediaKey; storeName: string; roomIndex: number; rowLabel: string; label: string }
   | { type: 'gallery'; mediaKey: StoreMediaKey; storeName: string; label: string }
+  | { type: 'elevator'; galleryId: string; storeName: string; currentFloor: number; label: string }
   | { type: 'arcade'; mediaKey: StoreMediaKey; storeName: string; system: 'gba' | 'nds'; label: string; gameIndex?: number }
   | { type: 'door'; doorId: string; storeName: string; isOpen: boolean; label: string }
   | { type: 'closed'; storeName: string; label: string };

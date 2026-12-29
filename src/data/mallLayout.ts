@@ -76,11 +76,11 @@ export const MALL_STORES: StoreDefinition[] = [
     clerkUniform: { shirt: '#0f766e', pants: '#1f2937', accent: '#f8fafc', hair: '#4a3525', skin: '#e8c2a6' },
   },
 
-  // ── EAST WING: HUGE 56m × 56m 5-LEVEL UNDERGROUND ART MUSEUMS (1F–B4) ──
+  // ── EAST WING: HUGE 56m × 56m 9-LEVEL UNDERGROUND ART MUSEUMS (1F–B8) ──
   {
     id: 'gallari_x',
     name: 'Gallari X',
-    subtitle: '5-Level Underground Museum (1F–B4) • X Pics',
+    subtitle: '9-Level Underground Museum (1F–B8) • X Pics',
     kind: 'gallery',
     mediaKey: 'gallariX',
     wing: 'east',
@@ -95,7 +95,7 @@ export const MALL_STORES: StoreDefinition[] = [
   {
     id: 'gallari',
     name: 'Gallari',
-    subtitle: '5-Level Underground Museum (1F–B4)',
+    subtitle: '9-Level Underground Museum (1F–B8)',
     kind: 'gallery',
     mediaKey: 'gallari',
     wing: 'east',

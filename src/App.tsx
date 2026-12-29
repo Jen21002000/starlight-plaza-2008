@@ -69,6 +69,8 @@ export function App() {
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [activeModal, setActiveModal] = useState<InteractionTarget | null>(null);
+  const [seatedInfo, setSeatedInfo] = useState<{ storeName: string; mediaKey: import('./types').StoreMediaKey; roomIndex: number; rowLabel: string } | null>(null);
+  const [elevatorModal, setElevatorModal] = useState<{ galleryId: string; storeName: string; currentFloor: number } | null>(null);
 
   const [balance, setBalance] = useState(1250.0);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -94,6 +96,18 @@ export function App() {
     const engine = new MallEngine(viewportRef.current, config, {
       onInteractChange: setInteract,
       onZoneChange: setZone,
+      onSeatChange: (seat) => {
+        if (seat) {
+          setSeatedInfo({
+            storeName: seat.storeName,
+            mediaKey: seat.mediaKey as import('./types').StoreMediaKey,
+            roomIndex: seat.roomIndex,
+            rowLabel: seat.rowLabel,
+          });
+        } else {
+          setSeatedInfo(null);
+        }
+      },
     });
     engineRef.current = engine;
     engine.applyOutfit(equipped);
@@ -119,18 +133,37 @@ export function App() {
     engineRef.current?.setFitTuning(fitTuning);
   }, [fitTuning]);
 
-  // Pause WASD movement when modal/phone is open
+  // Pause WASD movement when modal/map/elevator is open
   useEffect(() => {
-    engineRef.current?.setPausedInput(Boolean(activeModal || mapOpen));
-  }, [activeModal, mapOpen]);
+    engineRef.current?.setPausedInput(Boolean(activeModal || mapOpen || elevatorModal));
+  }, [activeModal, mapOpen, elevatorModal]);
 
   // Global keyboard shortcuts
   useEffect(() => {
     if (!inMall) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'KeyE' && interact && !activeModal) {
+      if (seatedInfo && !activeModal && (e.code === 'KeyE' || e.code === 'Space')) {
+        e.preventDefault();
+        engineRef.current?.standUp();
+        return;
+      }
+      if (seatedInfo && !activeModal && e.code === 'KeyF') {
+        setActiveModal({
+          type: 'theater',
+          mediaKey: seatedInfo.mediaKey,
+          storeName: seatedInfo.storeName,
+          roomIndex: seatedInfo.roomIndex,
+          label: `Watch ${seatedInfo.storeName} Fullscreen`,
+        });
+        return;
+      }
+      if (e.code === 'KeyE' && interact && !activeModal && !elevatorModal) {
         if (interact.type === 'door') {
           engineRef.current?.toggleDoor(interact.doorId);
+        } else if (interact.type === 'seat') {
+          engineRef.current?.sitOnSeat(interact.seatId);
+        } else if (interact.type === 'elevator') {
+          setElevatorModal({ galleryId: interact.galleryId, storeName: interact.storeName, currentFloor: interact.currentFloor });
         } else {
           setActiveModal(interact);
         }
@@ -148,12 +181,13 @@ export function App() {
       } else if (e.code === 'Escape') {
         setActiveModal(null);
         setMapOpen(false);
+        setElevatorModal(null);
         setPhoneOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [inMall, interact, activeModal]);
+  }, [inMall, interact, activeModal, seatedInfo, elevatorModal]);
 
   const handleBuyClothing = (item: ClothingItem) => {
     if (balance < item.price) return;
@@ -243,17 +277,85 @@ export function App() {
         </div>
       </div>
 
-      {/* Interaction Prompt */}
-      {interact && !activeModal && (
+      {/* Interaction Prompt / Seated Bar */}
+      {seatedInfo && !activeModal && (
+        <div className="hud-prompt" style={{ gap: 12, cursor: 'default' }}>
+          <span>Seated: <strong>{seatedInfo.storeName}</strong> ({seatedInfo.rowLabel})</span>
+          <button
+            className="radio-btn"
+            style={{ width: 'auto', padding: '4px 10px', fontSize: 12 }}
+            onClick={() =>
+              setActiveModal({
+                type: 'theater',
+                mediaKey: seatedInfo.mediaKey,
+                storeName: seatedInfo.storeName,
+                roomIndex: seatedInfo.roomIndex,
+                label: `Watch ${seatedInfo.storeName} Fullscreen`,
+              })
+            }
+          >
+            <span className="key-cap">F</span> Full Screen
+          </button>
+          <button
+            className="radio-btn"
+            style={{ width: 'auto', padding: '4px 10px', fontSize: 12 }}
+            onClick={() => engineRef.current?.standUp()}
+          >
+            <span className="key-cap">E</span> Stand Up
+          </button>
+        </div>
+      )}
+
+      {!seatedInfo && interact && !activeModal && !elevatorModal && (
         <button
           className="hud-prompt"
           onClick={() => {
             if (interact.type === 'door') engineRef.current?.toggleDoor(interact.doorId);
-            else setActiveModal(interact);
+            else if (interact.type === 'seat') engineRef.current?.sitOnSeat(interact.seatId);
+            else if (interact.type === 'elevator') {
+              setElevatorModal({ galleryId: interact.galleryId, storeName: interact.storeName, currentFloor: interact.currentFloor });
+            } else setActiveModal(interact);
           }}
         >
           <span className="key-cap">E</span> {interact.label}
         </button>
+      )}
+
+      {/* Express Glass Gallery Elevator Modal (1F–B8) */}
+      {elevatorModal && (
+        <div className="modal-backdrop" onClick={() => setElevatorModal(null)}>
+          <div className="modal-panel" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 20 }}>{elevatorModal.storeName} Express Lift</h2>
+              <button className="radio-btn" onClick={() => setElevatorModal(null)}><X size={16} /></button>
+            </div>
+            <div className="modal-body">
+              <p style={{ fontSize: 12.5, color: '#94a3b8', marginBottom: 14 }}>Select any underground gallery floor (1F–B8):</p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                {['1F', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8'].map((lbl, idx) => {
+                  const isCurrent = idx === elevatorModal.currentFloor;
+                  return (
+                    <button
+                      key={lbl}
+                      className="btn-primary"
+                      style={{
+                        background: isCurrent ? 'linear-gradient(135deg, #d4af37, #b45309)' : undefined,
+                        padding: '12px 0',
+                        fontWeight: 800,
+                      }}
+                      onClick={() => {
+                        engineRef.current?.rideGalleryElevator(elevatorModal.galleryId, idx);
+                        setElevatorModal(null);
+                      }}
+                    >
+                      {lbl}{isCurrent ? ' •' : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Bottom Controls & Mall Radio */}
