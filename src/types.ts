@@ -1,0 +1,123 @@
+export type StoreMediaKey =
+  | 'music'
+  | 'gallariX'
+  | 'theater3X'
+  | 'gallari'
+  | 'otakuBox'
+  | 'theaterPrime'
+  | 'showShrine'
+  | 'shorts'
+  | 'gameGuys'
+  | 'gameGold';
+
+export interface MediaFileEntry {
+  id: string;
+  name: string;
+  url: string;
+  size: number;
+  mimeType: string;
+  /** Video runtime in seconds (populated asynchronously for video files) */
+  duration?: number;
+  width?: number;
+  height?: number;
+  file?: File;
+}
+
+export interface CharacterUpload {
+  name: string;
+  objFile: File | null;
+  objUrl: string | null;
+  idleFbxFile: File | null;
+  idleFbxUrl: string | null;
+  walkFbxFile: File | null;
+  walkFbxUrl: string | null;
+  textureFiles: (File | null)[];
+  textureUrls: (string | null)[];
+}
+
+export interface MallConfig {
+  playerName: string;
+  character: CharacterUpload;
+  /** Raw typed local paths (for display or optional companion local server) */
+  paths: Record<StoreMediaKey, string>;
+  /** Browser-loaded files from folder/file pickers */
+  files: Record<StoreMediaKey, MediaFileEntry[]>;
+}
+
+export type ClothingCategory =
+  | 'pants_skirts'
+  | 'shirts_blouses'
+  | 'underwear'
+  | 'bras'
+  | 'shoes'
+  | 'hoodies_coats'
+  | 'piercings'
+  | 'purses'
+  | 'dresses';
+
+export type ClothingStoreId = 'raven_thorn' | 'harbor_coast';
+
+export interface ClothingItem {
+  id: string;
+  storeId: ClothingStoreId;
+  category: ClothingCategory;
+  name: string;
+  price: number; // 2008 USD
+  colorHex: string;
+  accentHex: string;
+  materialStyle: 'matte' | 'denim' | 'leather' | 'lace' | 'satin' | 'metal' | 'velvet' | 'knit';
+  variant: number; // silhouette variation index
+  description: string;
+  eraTag?: string; // e.g. "2008 Classic"
+}
+
+export interface FoodItem {
+  id: string;
+  restaurantId: FoodStoreId;
+  name: string;
+  price: number; // 2008 USD
+  category: 'Entree' | 'Combo' | 'Side' | 'Drink' | 'Dessert';
+  description: string;
+}
+
+export type FoodStoreId = 'taco_bell' | 'mcdonalds' | 'arbys' | 'subway';
+
+export interface Transaction {
+  id: string;
+  store: string;
+  item: string;
+  amount: number;
+  timestamp: string;
+}
+
+export interface StoreDefinition {
+  id: string;
+  name: string;
+  subtitle: string;
+  kind: 'theater' | 'gallery' | 'arcade' | 'clothing' | 'food' | 'lease';
+  mediaKey?: StoreMediaKey;
+  wing: 'center' | 'north' | 'south' | 'east' | 'west' | 'foodcourt';
+  position: [number, number, number];
+  size: [number, number, number]; // width (x), height (y), depth (z)
+  rotationY: number;
+  brandPrimary: string;
+  brandSecondary: string;
+  accentColor: string;
+  clerkUniform?: {
+    shirt: string;
+    pants: string;
+    accent: string;
+    hair: string;
+    skin: string;
+    hat?: boolean;
+    apron?: boolean;
+  };
+}
+
+export type InteractionTarget =
+  | { type: 'clothing'; storeId: ClothingStoreId; label: string }
+  | { type: 'food'; storeId: FoodStoreId; label: string }
+  | { type: 'theater'; mediaKey: StoreMediaKey; storeName: string; label: string; roomIndex?: number }
+  | { type: 'gallery'; mediaKey: StoreMediaKey; storeName: string; label: string }
+  | { type: 'arcade'; mediaKey: StoreMediaKey; storeName: string; system: 'gba' | 'nds'; label: string; gameIndex?: number }
+  | { type: 'closed'; storeName: string; label: string };

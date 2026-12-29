@@ -1,0 +1,208 @@
+import React, { useState } from 'react';
+import { X, ShoppingBag, Check } from 'lucide-react';
+import {
+  CATEGORY_LABELS,
+  CLOTHING_CATALOG,
+  CLOTHING_STORE_META,
+  FOOD_MENUS,
+} from '../data/catalog';
+import type { ClothingCategory, ClothingItem, ClothingStoreId, FoodItem, FoodStoreId } from '../types';
+
+interface StoreModalProps {
+  mode: 'clothing' | 'food';
+  clothingStoreId?: ClothingStoreId;
+  foodStoreId?: FoodStoreId;
+  balance: number;
+  ownedIds: Set<string>;
+  equipped: Partial<Record<ClothingCategory, ClothingItem>>;
+  onBuyClothing: (item: ClothingItem) => void;
+  onToggleEquip: (item: ClothingItem) => void;
+  onBuyFood: (item: FoodItem, storeName: string) => void;
+  onClose: () => void;
+}
+
+const CATEGORIES = Object.keys(CATEGORY_LABELS) as ClothingCategory[];
+
+export const StoreModal: React.FC<StoreModalProps> = ({
+  mode,
+  clothingStoreId = 'raven_thorn',
+  foodStoreId = 'taco_bell',
+  balance,
+  ownedIds,
+  equipped,
+  onBuyClothing,
+  onToggleEquip,
+  onBuyFood,
+  onClose,
+}) => {
+  const [cat, setCat] = useState<ClothingCategory>('shirts_blouses');
+  const [search, setSearch] = useState('');
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2200);
+  };
+
+  if (mode === 'food') {
+    const menu = FOOD_MENUS[foodStoreId];
+    return (
+      <div className="modal-backdrop" onClick={onClose}>
+        <div className="modal-panel" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 820 }}>
+          <div className="modal-header" style={{ background: menu.color }}>
+            <div>
+              <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 24 }}>{menu.name}</h2>
+              <div style={{ fontSize: 12.5, opacity: 0.9 }}>{menu.tagline}</div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <span style={{ fontFamily: 'monospace', fontWeight: 800, fontSize: 15, color: '#bbf7d0' }}>
+                ${balance.toFixed(2)}
+              </span>
+              <button onClick={onClose} className="radio-btn"><X size={16} /></button>
+            </div>
+          </div>
+
+          <div className="modal-body">
+            {toast && (
+              <div style={{ marginBottom: 12, padding: '8px 12px', background: 'rgba(34,197,94,0.2)', borderRadius: 8, color: '#86efac', fontSize: 13 }}>
+                {toast}
+              </div>
+            )}
+            <div className="item-grid">
+              {menu.items.map((item) => (
+                <div key={item.id} className="item-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>{item.name}</div>
+                    <span style={{ fontFamily: 'monospace', color: '#4ade80', fontWeight: 800 }}>
+                      ${item.price.toFixed(2)}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11.5, color: '#94a3b8', flex: 1 }}>{item.description}</div>
+                  <button
+                    className="btn-primary"
+                    disabled={balance < item.price}
+                    onClick={() => {
+                      onBuyFood(item, menu.name);
+                      showToast(`Ordered ${item.name} for $${item.price.toFixed(2)}!`);
+                    }}
+                  >
+                    {balance < item.price ? 'Insufficient Funds' : `Order • $${item.price.toFixed(2)}`}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const meta = CLOTHING_STORE_META[clothingStoreId];
+  const catalog = CLOTHING_CATALOG[clothingStoreId];
+  const filtered = catalog.filter(
+    (it) => it.category === cat && (!search || it.name.toLowerCase().includes(search.toLowerCase()))
+  );
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header" style={{ background: `linear-gradient(120deg, ${meta.color}, #12161f)` }}>
+          <div>
+            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 24, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <ShoppingBag size={22} /> {meta.name}
+            </h2>
+            <div style={{ fontSize: 12.5, opacity: 0.9 }}>{meta.tagline} • 230 Total Pieces</div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <input
+              className="setup-input"
+              style={{ width: 180 }}
+              placeholder="Search items..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <span style={{ fontFamily: 'monospace', fontWeight: 800, fontSize: 15, color: '#4ade80' }}>
+              ${balance.toFixed(2)}
+            </span>
+            <button onClick={onClose} className="radio-btn"><X size={16} /></button>
+          </div>
+        </div>
+
+        <div className="tab-row">
+          {CATEGORIES.map((c) => {
+            const count = catalog.filter((i) => i.category === c).length;
+            return (
+              <button
+                key={c}
+                className={`tab-btn ${cat === c ? 'active' : ''}`}
+                onClick={() => setCat(c)}
+              >
+                {CATEGORY_LABELS[c]} ({count})
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="modal-body">
+          {toast && (
+            <div style={{ marginBottom: 12, padding: '8px 12px', background: 'rgba(34,197,94,0.2)', borderRadius: 8, color: '#86efac', fontSize: 13 }}>
+              {toast}
+            </div>
+          )}
+          <div className="item-grid">
+            {filtered.map((item) => {
+              const owned = ownedIds.has(item.id);
+              const isEquipped = equipped[item.category]?.id === item.id;
+              return (
+                <div key={item.id} className="item-card">
+                  <div className="swatch-bar">
+                    <div style={{ flex: 3, background: item.colorHex }} />
+                    <div style={{ flex: 1, background: item.accentHex }} />
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13 }}>{item.name}</div>
+                    <span style={{ fontFamily: 'monospace', fontWeight: 800, color: '#4ade80', fontSize: 13 }}>
+                      ${item.price.toFixed(2)}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, color: '#94a3b8', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <span className="setup-badge">{item.materialStyle}</span>
+                    {item.eraTag && <span className="setup-badge ok">{item.eraTag}</span>}
+                  </div>
+                  {owned ? (
+                    <button
+                      className={isEquipped ? 'btn-owned' : 'btn-secondary'}
+                      onClick={() => {
+                        onToggleEquip(item);
+                        showToast(isEquipped ? `Removed ${item.name}` : `Equipped ${item.name} on your character!`);
+                      }}
+                    >
+                      {isEquipped ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <Check size={13} /> Wearing (Click to Remove)
+                        </span>
+                      ) : (
+                        'Wear / Equip'
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      className="btn-primary"
+                      disabled={balance < item.price}
+                      onClick={() => {
+                        onBuyClothing(item);
+                        showToast(`Bought & equipped ${item.name} for $${item.price.toFixed(2)}!`);
+                      }}
+                    >
+                      {balance < item.price ? 'Too Expensive' : `Buy & Fit • $${item.price.toFixed(2)}`}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
