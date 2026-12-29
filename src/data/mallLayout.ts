@@ -1,28 +1,29 @@
 import type { StoreDefinition } from '../types';
 
 /**
- * MASSIVE Starlight Plaza (2008 Edition) Architectural Layout
- * Footprint: ~224m East-West (X: -112 to +112) × ~252m North-South (Z: -148 to +104)
+ * MASSIVE ENCLOSED MIDWAY-STYLE AMERICAN MALL — Starlight Plaza (2008 Edition)
+ * Footprint: 292m East-West (X: -146..+146) × 376m North-South (Z: -272..+104)
+ * ZERO overlap — every wing is a real enclosed storefront corridor leading to huge anchor rooms!
  *
- * Central Grand Atrium:     X [-32, +32], Z [-28, +32] (Barrel-vault skylight + 2nd floor balconies + escalators + elevator)
- * North Concourse:          X [-16, +16], Z [-56, -28] (Flanked by empty glass retail bays)
- * Food Court Pavilion:      X [-56, +56], Z [-98, -56] (Taco Bell, McDonald's, Arby's, Subway + 4 Lease bays)
- * Starlight Cineplex Hall:  X [-66, +66], Z [-146, -100] (4 full 10-screen multiplexes)
- * West Arcade Wing:         X [-112, -64], Z [-36, +46] (GameGuy's GBA & GameGold DS)
- * East Gallery Wing:        X [+64, +112], Z [-36, +46] (Gallari X & Gallari)
- * South Fashion Wing:       X [-64, +64], Z [+64, +104] (Raven & Thorn & Harbor & Coast)
+ * Central Grand Atrium Court:  X [-28, +28], Z [-28, +36]
+ * South Fashion Corridor:      X [-11, +11], Z [+36, +96] → Raven & Thorn (W), Harbor & Coast (E)
+ * West Storefront Concourse:   X [-82, -28], Z [-10, +10] → GameGuy's (N), GameGold (S)
+ * East Storefront Concourse:   X [+28, +82], Z [-10, +10] → Gallari X (N), Gallari (S)
+ * North Storefront Concourse:  X [-11, +11], Z [-58, -28] → Food Court Pavilion (Z: -112..-58)
+ * Starlight Cineplex Lobby:    X [-124,+124], Z [-148,-112] → 4 Huge 10-Auditorium Multiplexes!
+ *   Each multiplex: 58m wide × 122m deep (10 REAL 22m × 21m × 10m theater rooms with doors!)
  */
 export const MALL_STORES: StoreDefinition[] = [
-  // ── NORTH CINEPLEX ANCHOR: 4 MASSIVE 10-SCREEN MULTIPLEXES ──
+  // ── NORTH ANCHOR: 4 MASSIVE 10-AUDITORIUM MULTIPLEXES (40 FULL-SIZE MOVIE ROOMS!) ──
   {
     id: 'theater_3x',
     name: 'Theater 3X',
-    subtitle: '10-Screen Multiplex • Runtime > 1:20',
+    subtitle: '10 Full Auditoriums • Runtime > 1:20',
     kind: 'theater',
     mediaKey: 'theater3X',
     wing: 'north',
-    position: [-46.5, 0, -130],
-    size: [28, 10.5, 32],
+    position: [-96, 0, -209],
+    size: [58, 10.5, 122],
     rotationY: 0,
     brandPrimary: '#240b2c',
     brandSecondary: '#e11d48',
@@ -32,12 +33,12 @@ export const MALL_STORES: StoreDefinition[] = [
   {
     id: 'otakubox',
     name: 'OtakuBox',
-    subtitle: '10-Screen Anime Theater',
+    subtitle: '10 Full Anime Auditoriums',
     kind: 'theater',
     mediaKey: 'otakuBox',
     wing: 'north',
-    position: [-15.5, 0, -130],
-    size: [28, 10.5, 32],
+    position: [-32, 0, -209],
+    size: [58, 10.5, 122],
     rotationY: 0,
     brandPrimary: '#132043',
     brandSecondary: '#f97316',
@@ -47,12 +48,12 @@ export const MALL_STORES: StoreDefinition[] = [
   {
     id: 'theater_prime',
     name: 'Theater Prime',
-    subtitle: '10-Screen Cinema • Movies',
+    subtitle: '10 Full Movie Auditoriums',
     kind: 'theater',
     mediaKey: 'theaterPrime',
     wing: 'north',
-    position: [15.5, 0, -130],
-    size: [28, 10.5, 32],
+    position: [32, 0, -209],
+    size: [58, 10.5, 122],
     rotationY: 0,
     brandPrimary: '#0c1d36',
     brandSecondary: '#eab308',
@@ -62,12 +63,12 @@ export const MALL_STORES: StoreDefinition[] = [
   {
     id: 'show_shrine',
     name: 'Show Shrine',
-    subtitle: '10-Screen Series Lounge',
+    subtitle: '10 Full Series Auditoriums',
     kind: 'theater',
     mediaKey: 'showShrine',
     wing: 'north',
-    position: [46.5, 0, -130],
-    size: [28, 10.5, 32],
+    position: [96, 0, -209],
+    size: [58, 10.5, 122],
     rotationY: 0,
     brandPrimary: '#142d2f',
     brandSecondary: '#14b8a6',
@@ -75,17 +76,17 @@ export const MALL_STORES: StoreDefinition[] = [
     clerkUniform: { shirt: '#0f766e', pants: '#1f2937', accent: '#f8fafc', hair: '#4a3525', skin: '#e8c2a6' },
   },
 
-  // ── EAST GALLERY PAVILION: HUGE MUSEUM-GRADE SINGLE ROOMS ──
+  // ── EAST WING: HUGE 56m × 56m 2-STORY ART MUSEUMS ──
   {
     id: 'gallari_x',
     name: 'Gallari X',
-    subtitle: 'Grand Exhibition Room • X Pics',
+    subtitle: '2-Story Grand Museum • X Pics',
     kind: 'gallery',
     mediaKey: 'gallariX',
     wing: 'east',
-    position: [92, 0, -17],
-    size: [36, 11.5, 36],
-    rotationY: -Math.PI / 2,
+    position: [110, 0, -38],
+    size: [56, 13.5, 56],
+    rotationY: 0,
     brandPrimary: '#1f1a24',
     brandSecondary: '#d946ef',
     accentColor: '#e879f9',
@@ -94,30 +95,30 @@ export const MALL_STORES: StoreDefinition[] = [
   {
     id: 'gallari',
     name: 'Gallari',
-    subtitle: 'Grand Art Pavilion • Fine Art',
+    subtitle: '2-Story Fine Art Pavilion',
     kind: 'gallery',
     mediaKey: 'gallari',
     wing: 'east',
-    position: [92, 0, 27],
-    size: [36, 11.5, 36],
-    rotationY: -Math.PI / 2,
+    position: [110, 0, 38],
+    size: [56, 13.5, 56],
+    rotationY: Math.PI,
     brandPrimary: '#292524',
     brandSecondary: '#d4af37',
     accentColor: '#f5d07a',
     clerkUniform: { shirt: '#f5f5f4', pants: '#292524', accent: '#b45309', hair: '#3d2817', skin: '#d8ad8d' },
   },
 
-  // ── WEST ARCADE DISTRICT: MASSIVE RETRO ARCADE HALLS ──
+  // ── WEST WING: HUGE 58m × 48m ARCADE ARENAS (Wide spacious aisles!) ──
   {
     id: 'gameguys',
     name: "GameGuy's",
-    subtitle: 'GBA Classic Arcade Hall',
+    subtitle: 'Mega GBA Arcade Arena',
     kind: 'arcade',
     mediaKey: 'gameGuys',
     wing: 'west',
-    position: [-92, 0, -17],
-    size: [36, 10, 36],
-    rotationY: Math.PI / 2,
+    position: [-110, 0, -34],
+    size: [58, 10.5, 48],
+    rotationY: 0,
     brandPrimary: '#1e1b4b',
     brandSecondary: '#38bdf8',
     accentColor: '#22d3ee',
@@ -126,29 +127,29 @@ export const MALL_STORES: StoreDefinition[] = [
   {
     id: 'gamegold',
     name: 'GameGold',
-    subtitle: 'DS Dual-Screen Arcade',
+    subtitle: 'Mega DS Dual-Screen Arena',
     kind: 'arcade',
     mediaKey: 'gameGold',
     wing: 'west',
-    position: [-92, 0, 27],
-    size: [36, 10, 36],
-    rotationY: Math.PI / 2,
+    position: [-110, 0, 34],
+    size: [58, 10.5, 48],
+    rotationY: Math.PI,
     brandPrimary: '#27272a',
     brandSecondary: '#fbbf24',
     accentColor: '#fcd34d',
     clerkUniform: { shirt: '#d97706', pants: '#18181b', accent: '#ffffff', hair: '#1e1b18', skin: '#cb997e', hat: true },
   },
 
-  // ── SOUTH FASHION WING: TWO MASSIVE FLAGSHIP STORES ──
+  // ── SOUTH WING: MASSIVE 54m × 42m FASHION FLAGSHIPS ──
   {
     id: 'raven_thorn',
     name: 'Raven & Thorn',
-    subtitle: 'Alt / Goth Apparel • 230 Pieces',
+    subtitle: 'Alt / Goth Flagship • 230 Pieces',
     kind: 'clothing',
     wing: 'south',
-    position: [-32, 0, 86],
-    size: [34, 10, 28],
-    rotationY: Math.PI,
+    position: [-38, 0, 68],
+    size: [42, 10.0, 54],
+    rotationY: Math.PI / 2,
     brandPrimary: '#0e0d10',
     brandSecondary: '#991b1b',
     accentColor: '#f43f5e',
@@ -157,27 +158,27 @@ export const MALL_STORES: StoreDefinition[] = [
   {
     id: 'harbor_coast',
     name: 'Harbor & Coast',
-    subtitle: '2008 Mall Prep • 230 Pieces',
+    subtitle: '2008 Mall Prep Flagship • 230 Pieces',
     kind: 'clothing',
     wing: 'south',
-    position: [32, 0, 86],
-    size: [34, 10, 28],
-    rotationY: Math.PI,
+    position: [38, 0, 68],
+    size: [42, 10.0, 54],
+    rotationY: -Math.PI / 2,
     brandPrimary: '#1b365d',
     brandSecondary: '#f8fafc',
     accentColor: '#60a5fa',
     clerkUniform: { shirt: '#1d4ed8', pants: '#c2a882', accent: '#f8fafc', hair: '#5a3a22', skin: '#e6bfa0' },
   },
 
-  // ── FOOD COURT ROTUNDA (West & East flanks leave wide center promenade to Cineplex!) ──
+  // ── MIDWAY-STYLE FOOD COURT STRIP (Recessed stone/tile stalls flanking Food Court Pavilion) ──
   {
     id: 'taco_bell',
     name: 'Taco Bell',
     subtitle: '2008 Menu • Tacos & Baja Blast',
     kind: 'food',
     wing: 'foodcourt',
-    position: [-29, 0, -90],
-    size: [11.5, 6.4, 8],
+    position: [-32, 0, -104],
+    size: [14, 6.6, 10],
     rotationY: 0,
     brandPrimary: '#4c1d95',
     brandSecondary: '#facc15',
@@ -190,8 +191,8 @@ export const MALL_STORES: StoreDefinition[] = [
     subtitle: '2008 Dollar Menu • Burgers & Fries',
     kind: 'food',
     wing: 'foodcourt',
-    position: [-16, 0, -90],
-    size: [11.5, 6.4, 8],
+    position: [-18, 0, -104],
+    size: [14, 6.6, 10],
     rotationY: 0,
     brandPrimary: '#b91c1c',
     brandSecondary: '#facc15',
@@ -204,8 +205,8 @@ export const MALL_STORES: StoreDefinition[] = [
     subtitle: '2008 Roast Beef & Curly Fries',
     kind: 'food',
     wing: 'foodcourt',
-    position: [16, 0, -90],
-    size: [11.5, 6.4, 8],
+    position: [18, 0, -104],
+    size: [14, 6.6, 10],
     rotationY: 0,
     brandPrimary: '#991b1b',
     brandSecondary: '#f8fafc',
@@ -218,8 +219,8 @@ export const MALL_STORES: StoreDefinition[] = [
     subtitle: '2008 $5 Footlongs!',
     kind: 'food',
     wing: 'foodcourt',
-    position: [29, 0, -90],
-    size: [11.5, 6.4, 8],
+    position: [32, 0, -104],
+    size: [14, 6.6, 10],
     rotationY: 0,
     brandPrimary: '#15803d',
     brandSecondary: '#facc15',
@@ -234,8 +235,8 @@ export const MALL_STORES: StoreDefinition[] = [
     subtitle: 'Space Available • Food Court',
     kind: 'lease',
     wing: 'foodcourt',
-    position: [-43, 0, -90],
-    size: [11.5, 6.4, 8],
+    position: [-46, 0, -104],
+    size: [13, 6.6, 10],
     rotationY: 0,
     brandPrimary: '#334155',
     brandSecondary: '#64748b',
@@ -247,8 +248,8 @@ export const MALL_STORES: StoreDefinition[] = [
     subtitle: 'Space Available • Food Court',
     kind: 'lease',
     wing: 'foodcourt',
-    position: [43, 0, -90],
-    size: [11.5, 6.4, 8],
+    position: [46, 0, -104],
+    size: [13, 6.6, 10],
     rotationY: 0,
     brandPrimary: '#334155',
     brandSecondary: '#64748b',
@@ -260,8 +261,8 @@ export const MALL_STORES: StoreDefinition[] = [
     subtitle: 'Space Available • Food Court',
     kind: 'lease',
     wing: 'foodcourt',
-    position: [-54, 0, -74],
-    size: [11, 6.4, 8],
+    position: [-54, 0, -82],
+    size: [14, 6.6, 10],
     rotationY: Math.PI / 2,
     brandPrimary: '#334155',
     brandSecondary: '#64748b',
@@ -273,8 +274,8 @@ export const MALL_STORES: StoreDefinition[] = [
     subtitle: 'Space Available • Food Court',
     kind: 'lease',
     wing: 'foodcourt',
-    position: [54, 0, -74],
-    size: [11, 6.4, 8],
+    position: [54, 0, -82],
+    size: [14, 6.6, 10],
     rotationY: -Math.PI / 2,
     brandPrimary: '#334155',
     brandSecondary: '#64748b',
@@ -283,8 +284,8 @@ export const MALL_STORES: StoreDefinition[] = [
 ];
 
 export const MALL_BOUNDS = {
-  minX: -108,
-  maxX: 108,
-  minZ: -144,
-  maxZ: 98,
+  minX: -142,
+  maxX: 142,
+  minZ: -268,
+  maxZ: 96,
 };

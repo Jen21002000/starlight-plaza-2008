@@ -35,6 +35,69 @@ interface CachedVertex {
   z: number;
 }
 
+/**
+ * Verified anatomical fallback profile directly measured from Jen.obj
+ * (Normalized to 1.72m tall, rotated to face +Z forward, centered X/Z).
+ * Ensures clothing ALWAYS appears cleanly and accurately even if an FBX mesh is in bind-pose space
+ * or fails vertex scanning.
+ */
+const JEN_PROFILE: Record<number, { cx: number; cz: number; rx: number; rz: number }> = {
+  0:   { cx: 0.00, cz: 0.02, rx: 0.14, rz: 0.11 },
+  10:  { cx: 0.00, cz: 0.00, rx: 0.14, rz: 0.08 },
+  25:  { cx: 0.00, cz: 0.00, rx: 0.15, rz: 0.09 },
+  41:  { cx: 0.00, cz: 0.02, rx: 0.19, rz: 0.125 },
+  46:  { cx: 0.00, cz: 0.01, rx: 0.185, rz: 0.13 },
+  52:  { cx: 0.00, cz: 0.02, rx: 0.17, rz: 0.132 },
+  58:  { cx: 0.00, cz: 0.05, rx: 0.142, rz: 0.106 },
+  64:  { cx: 0.00, cz: 0.04, rx: 0.142, rz: 0.112 },
+  70:  { cx: 0.00, cz: 0.03, rx: 0.172, rz: 0.140 },
+  75:  { cx: 0.00, cz: 0.00, rx: 0.182, rz: 0.158 },
+  80:  { cx: 0.00, cz: -0.03, rx: 0.17, rz: 0.13 },
+  90:  { cx: 0.00, cz: -0.02, rx: 0.11, rz: 0.12 },
+};
+
+function interpolateJenProfile(fracPct: number) {
+  const keys = Object.keys(JEN_PROFILE).map(Number).sort((a, b) => a - b);
+  if (fracPct <= keys[0]) return JEN_PROFILE[keys[0]];
+  if (fracPct >= keys[keys.length - 1]) return JEN_PROFILE[keys[keys.length - 1]];
+  for (let i = 0; i < keys.length - 1; i++) {
+    const k0 = keys[i];
+    const k1 = keys[i + 1];
+    if (fracPct >= k0 && fracPct <= k1) {
+      const t = (fracPct - k0) / (k1 - k0);
+      const a = JEN_PROFILE[k0];
+      const b = JEN_PROFILE[k1];
+      return {
+        cx: a.cx + (b.cx - a.cx) * t,
+        cz: a.cz + (b.cz - a.cz) * t,
+        rx: a.rx + (b.rx - a.rx) * t,
+        rz: a.rz + (b.rz - a.rz) * t,
+      };
+    }
+  }
+  return JEN_PROFILE[58];
+}
+
+function jenLegCenter(yFrac: number, side: 'left' | 'right'): LegCenter {
+  const t = Math.max(0, Math.min(1, yFrac / 0.43));
+  if (side === 'left') {
+    // Measured directly from Jen.obj: foot +0.254 → knee +0.168 → thigh +0.135
+    return {
+      cx: 0.254 + (0.135 - 0.254) * t,
+      cz: 0.045 * (1 - t) + 0.035 * t,
+      rx: 0.036 + 0.052 * t,
+      rz: 0.044 + 0.044 * t,
+    };
+  }
+  // Right leg stands almost straight: foot -0.119 → knee -0.103 → thigh -0.104
+  return {
+    cx: -0.119 + (-0.104 - -0.119) * t,
+    cz: 0.01 * (1 - t) + 0.015 * t,
+    rx: 0.036 + 0.048 * t,
+    rz: 0.044 + 0.044 * t,
+  };
+}
+
 function matchBoneName(raw: string): keyof BoneMap | null {
   const n = raw.toLowerCase().replace(/^mixamorig:?/, '').replace(/[^a-z0-9]/g, '');
   if (n === 'hips' || n === 'pelvis') return 'hips';
@@ -73,7 +136,6 @@ export class CharacterRig {
   public root = new THREE.Group();
   public modelGroup = new THREE.Group();
   public wardrobeGroup = new THREE.Group();
-  private primaryObj: THREE.Object3D | null = null;
   private bones: BoneMap = {};
   private attachedGarments: THREE.Object3D[] = [];
   private cachedVerts: CachedVertex[] = [];
@@ -83,7 +145,7 @@ export class CharacterRig {
   private currentState: 'idle' | 'walk' = 'idle';
   private fallbackWalkPhase = 0;
   private isLoaded = false;
-  private fitTuning: FitTuning = { ease: 1.04, offsetY: 0 };
+  private fitTuning: FitTuning = { ease: 1.05, offsetY: 0 };
   private lastEquipped: Partial<Record<ClothingCategory, ClothingItem>> = {};
   private height = 1.72;
 
@@ -175,18 +237,17 @@ export class CharacterRig {
       }
     });
 
-    // AUTO-DETECT SIDEWAYS EXPORT (like Jen.obj which is wider along Z than X and faces +X!)
+    // AUTO-DETECT SIDEWAYS EXPORT (Jen.obj has width on Z, depth on X, facing +X!)
     primaryObj.updateMatrixWorld(true);
     const rawBox = new THREE.Box3().setFromObject(primaryObj);
     const rawSize = new THREE.Vector3();
     rawBox.getSize(rawSize);
     if (rawSize.z > rawSize.x * 1.15) {
-      // Rotate -90° around Y so +X front becomes +Z front and Z width becomes X width!
       primaryObj.rotation.y = -Math.PI / 2;
       primaryObj.updateMatrixWorld(true);
     }
 
-    // Normalize character to 1.72m tall grounded on Y=0 centered at X=0, Z=0
+    // Normalize character to 1.72m tall grounded on Y=0 centered at modelGroup (0,0,0)
     const orientBox = new THREE.Box3().setFromObject(primaryObj);
     const size = new THREE.Vector3();
     orientBox.getSize(size);
@@ -202,14 +263,13 @@ export class CharacterRig {
     primaryObj.position.y -= scaledBox.min.y;
     primaryObj.updateMatrixWorld(true);
 
-    this.primaryObj = primaryObj;
     this.modelGroup.add(primaryObj);
     this.height = 1.72;
 
-    // Cache root-space vertices once for ultra-fast polar-lofted garment generation!
+    // FIX: Update full root/modelGroup matrix hierarchy BEFORE caching vertices!
+    this.root.updateMatrixWorld(true);
     this.cacheBodyVertices(primaryObj);
 
-    // Detect skeleton bones
     this.bones = {};
     primaryObj.traverse((obj) => {
       if ((obj as THREE.Bone).isBone) {
@@ -232,29 +292,44 @@ export class CharacterRig {
     }
 
     this.isLoaded = true;
+    console.info('[CharacterRig] Loaded character', {
+      cachedVertices: this.cachedVerts.length,
+      detectedBones: Object.keys(this.bones),
+    });
     this.applyOutfit(this.lastEquipped, this.fitTuning);
   }
 
+  /**
+   * FIX: Always transform vertices into `modelGroup`-local space (origin 0,0,0) so
+   * player world position (e.g. z=29 or z=-120) NEVER corrupts vertex coordinates!
+   */
   private cacheBodyVertices(obj: THREE.Object3D) {
     this.cachedVerts = [];
+    this.modelGroup.updateMatrixWorld(true);
+    const invModelGroup = new THREE.Matrix4().copy(this.modelGroup.matrixWorld).invert();
+    const localToGroup = new THREE.Matrix4();
     const v = new THREE.Vector3();
-    const invRoot = new THREE.Matrix4().copy(this.root.matrixWorld).invert();
+
     obj.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
         const mesh = child as THREE.Mesh;
         const pos = mesh.geometry?.attributes?.position;
         if (!pos) return;
-        const step = Math.max(1, Math.floor(pos.count / 14000));
+        localToGroup.multiplyMatrices(invModelGroup, mesh.matrixWorld);
+        const step = Math.max(1, Math.floor(pos.count / 16000));
         for (let i = 0; i < pos.count; i += step) {
-          v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).applyMatrix4(invRoot);
-          this.cachedVerts.push({ x: v.x, y: v.y, z: v.z });
+          v.fromBufferAttribute(pos, i).applyMatrix4(localToGroup);
+          // Only keep vertices inside sane human-normalized bounds around origin
+          if (v.y >= -0.05 && v.y <= 1.85 && Math.abs(v.x) <= 1.0 && Math.abs(v.z) <= 1.0) {
+            this.cachedVerts.push({ x: v.x, y: v.y, z: v.z });
+          }
         }
       }
     });
   }
 
   private getLegBounds(y: number, side: 'left' | 'right'): LegCenter {
-    const band = 0.04;
+    const band = 0.045;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, cnt = 0;
     for (const v of this.cachedVerts) {
       if (Math.abs(v.y - y) > band) continue;
@@ -266,22 +341,17 @@ export class CharacterRig {
         cnt++;
       }
     }
-    if (cnt < 3) {
-      return { cx: side === 'left' ? 0.14 : -0.10, cz: 0, rx: 0.06, rz: 0.065 };
+    if (cnt < 4) {
+      return jenLegCenter(y / this.height, side);
     }
     return {
       cx: (minX + maxX) * 0.5,
       cz: (minZ + maxZ) * 0.5,
-      rx: Math.max(0.032, (maxX - minX) * 0.5),
-      rz: Math.max(0.038, (maxZ - minZ) * 0.5),
+      rx: Math.max(0.036, (maxX - minX) * 0.5),
+      rz: Math.max(0.042, (maxZ - minZ) * 0.5),
     };
   }
 
-  /**
-   * Builds a REAL polar-lofted garment BufferGeometry by scanning the character's exact
-   * cross-sectional silhouette r(y, θ) at every height ring and angle!
-   * Conforms accurately to Jen.obj's real bust, waist, hips, glutes, AND asymmetric stance.
-   */
   private buildPolarLoft(
     yBottom: number,
     yTop: number,
@@ -299,18 +369,19 @@ export class CharacterRig {
     const maxAbsX = opts.maxAbsX ?? 0.24;
     const sideFilter = opts.sideFilter ?? 'all';
     const flareBottom = opts.flareBottom ?? 0;
-    const minRadius = opts.minRadius ?? 0.04;
-    const halfBand = Math.max(0.035, (yTop - yBottom) / Math.max(2, rings) * 0.9);
+    const minRadius = opts.minRadius ?? 0.042;
+    const halfBand = Math.max(0.04, ((yTop - yBottom) / Math.max(2, rings)) * 0.95);
 
     const ringPts: THREE.Vector3[][] = [];
 
     for (let r = 0; r <= rings; r++) {
       const t = r / rings;
       const y = yBottom + (yTop - yBottom) * t;
+      const pct = (y / this.height) * 100;
+      const fallbackProf = interpolateJenProfile(pct);
 
-      // Determine slice center (cx, cz)
-      let cx = 0;
-      let cz = 0;
+      let cx = fallbackProf.cx;
+      let cz = fallbackProf.cz;
       if (opts.centerOverride) {
         const c = opts.centerOverride(y);
         cx = c.cx;
@@ -318,8 +389,7 @@ export class CharacterRig {
       } else {
         let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, n = 0;
         for (const v of this.cachedVerts) {
-          if (Math.abs(v.y - y) > halfBand) continue;
-          if (Math.abs(v.x) > maxAbsX) continue;
+          if (Math.abs(v.y - y) > halfBand || Math.abs(v.x) > maxAbsX) continue;
           if (sideFilter === 'left' && v.x <= 0.01) continue;
           if (sideFilter === 'right' && v.x >= -0.01) continue;
           if (v.x < minX) minX = v.x;
@@ -328,56 +398,63 @@ export class CharacterRig {
           if (v.z > maxZ) maxZ = v.z;
           n++;
         }
-        if (n >= 4) {
+        if (n >= 6) {
           cx = (minX + maxX) * 0.5;
           cz = (minZ + maxZ) * 0.5;
         }
       }
 
-      // Measure max radius per angular sector
       const radii = new Array<number>(sectors).fill(0);
+      let hits = 0;
       for (const v of this.cachedVerts) {
-        if (Math.abs(v.y - y) > halfBand) continue;
-        if (Math.abs(v.x) > maxAbsX) continue;
+        if (Math.abs(v.y - y) > halfBand || Math.abs(v.x) > maxAbsX) continue;
         if (sideFilter === 'left' && v.x <= 0.008) continue;
         if (sideFilter === 'right' && v.x >= -0.008) continue;
         const dx = v.x - cx;
         const dz = v.z - cz;
         const dist = Math.hypot(dx, dz);
-        if (dist > 0.26 && sideFilter !== 'all') continue;
-        if (dist > 0.24 && sideFilter === 'all') continue;
+        if (dist > 0.25) continue;
         let ang = Math.atan2(dz, dx);
         if (ang < 0) ang += Math.PI * 2;
         const bin = Math.min(sectors - 1, Math.floor((ang / (Math.PI * 2)) * sectors));
         if (dist > radii[bin]) radii[bin] = dist;
+        hits++;
       }
 
-      // Fill empty bins via circular nearest-neighbor linear interpolation
-      const validMean = radii.filter((a) => a > 0);
-      const fallback = validMean.length > 0 ? validMean.reduce((s, a) => s + a, 0) / validMean.length : 0.08;
-      for (let s = 0; s < sectors; s++) {
-        if (radii[s] <= 0.001) {
-          let leftVal = fallback, rightVal = fallback;
-          for (let d = 1; d < sectors; d++) {
-            const idxL = (s - d + sectors) % sectors;
-            if (radii[idxL] > 0.001) { leftVal = radii[idxL]; break; }
-          }
-          for (let d = 1; d < sectors; d++) {
-            const idxR = (s + d) % sectors;
-            if (radii[idxR] > 0.001) { rightVal = radii[idxR]; break; }
-          }
-          radii[s] = (leftVal + rightVal) * 0.5;
-        }
-      }
-
-      // 2 passes of circular smoothing so garments drape like tailored fabric instead of lumpy shrinkwrap
-      for (let pass = 0; pass < 2; pass++) {
-        const prev = [...radii];
+      // If slice missed vertices (e.g., unusual FBX bind pose), use exact measured Jen.obj ellipse!
+      if (hits < 8) {
         for (let s = 0; s < sectors; s++) {
-          const a = prev[(s - 1 + sectors) % sectors];
-          const b = prev[s];
-          const c = prev[(s + 1) % sectors];
-          radii[s] = a * 0.25 + b * 0.5 + c * 0.25;
+          const ang = (s / sectors) * Math.PI * 2;
+          if (sideFilter !== 'all') {
+            const lb = jenLegCenter(y / this.height, sideFilter);
+            radii[s] = Math.hypot(Math.cos(ang) * lb.rx, Math.sin(ang) * lb.rz);
+          } else {
+            radii[s] = Math.hypot(Math.cos(ang) * fallbackProf.rx, Math.sin(ang) * fallbackProf.rz);
+          }
+        }
+      } else {
+        const validMean = radii.filter((a) => a > 0);
+        const fbMean = validMean.length > 0 ? validMean.reduce((s, a) => s + a, 0) / validMean.length : fallbackProf.rx;
+        for (let s = 0; s < sectors; s++) {
+          if (radii[s] <= 0.001) {
+            let l = fbMean, rr = fbMean;
+            for (let d = 1; d < sectors; d++) {
+              const il = (s - d + sectors) % sectors;
+              if (radii[il] > 0.001) { l = radii[il]; break; }
+            }
+            for (let d = 1; d < sectors; d++) {
+              const ir = (s + d) % sectors;
+              if (radii[ir] > 0.001) { rr = radii[ir]; break; }
+            }
+            radii[s] = (l + rr) * 0.5;
+          }
+        }
+        // Smooth circularly so clothes drape cleanly like tailored garments
+        for (let pass = 0; pass < 2; pass++) {
+          const prev = [...radii];
+          for (let s = 0; s < sectors; s++) {
+            radii[s] = prev[(s - 1 + sectors) % sectors] * 0.25 + prev[s] * 0.5 + prev[(s + 1) % sectors] * 0.25;
+          }
         }
       }
 
@@ -392,12 +469,10 @@ export class CharacterRig {
       ringPts.push(row);
     }
 
-    // Build smooth indexed BufferGeometry with UVs
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
     const stride = sectors + 1;
-
     for (let r = 0; r <= rings; r++) {
       for (let s = 0; s <= sectors; s++) {
         const p = ringPts[r][s];
@@ -458,9 +533,10 @@ export class CharacterRig {
     const tex = getFabricTexture(item.materialStyle, item.colorHex, item.accentHex);
     const props: THREE.MeshStandardMaterialParameters = {
       map: tex,
+      color: '#ffffff',
       side: THREE.DoubleSide,
-      roughness: 0.78,
-      metalness: 0.04,
+      roughness: 0.72,
+      metalness: 0.05,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -477,14 +553,19 @@ export class CharacterRig {
     return new THREE.MeshStandardMaterial(props);
   }
 
-  private attachToBoneOrRoot(garment: THREE.Object3D, bone?: THREE.Bone) {
-    if (bone && this.primaryObj) {
-      this.root.updateMatrixWorld(true);
-      this.wardrobeGroup.add(garment);
-      bone.attach(garment);
-    } else {
-      this.wardrobeGroup.add(garment);
-    }
+  /**
+   * FIX: Always mount garments cleanly inside `this.wardrobeGroup` (never corrupted by
+   * Mixamo centimeter bone scales or offset world positions!). Clothes are guaranteed visible,
+   * properly scaled, and ALWAYS centered right on the player character.
+   */
+  private addGarmentObject(garment: THREE.Object3D) {
+    garment.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        child.frustumCulled = false;
+        child.castShadow = true;
+      }
+    });
+    this.wardrobeGroup.add(garment);
     this.attachedGarments.push(garment);
   }
 
@@ -503,9 +584,8 @@ export class CharacterRig {
     this.lastEquipped = equipped;
     if (tuning) this.fitTuning = tuning;
     this.clearWardrobe();
-    if (!this.isLoaded || this.cachedVerts.length === 0) return;
+    if (!this.isLoaded) return;
 
-    this.root.updateMatrixWorld(true);
     const h = this.height;
     const dy = this.fitTuning.offsetY;
 
@@ -515,51 +595,53 @@ export class CharacterRig {
         color: item.accentHex,
         roughness: 0.3,
         metalness: cat === 'piercings' ? 0.92 : 0.28,
+        side: THREE.DoubleSide,
       });
 
       if (cat === 'underwear') {
-        const mesh = new THREE.Mesh(
-          this.buildPolarLoft(h * 0.43, h * 0.56, 8, 36, 0.012, { maxAbsX: 0.19 }),
+        this.addGarmentObject(new THREE.Mesh(
+          this.buildPolarLoft(h * 0.43, h * 0.56, 8, 36, 0.015, { maxAbsX: 0.19 }),
           mat
-        );
-        this.attachToBoneOrRoot(mesh, this.bones.hips);
+        ));
       }
 
       if (cat === 'bras') {
-        const mesh = new THREE.Mesh(
-          this.buildPolarLoft(h * 0.64, h * 0.74, 8, 36, 0.014, { maxAbsX: 0.17 }),
+        this.addGarmentObject(new THREE.Mesh(
+          this.buildPolarLoft(h * 0.64, h * 0.74, 8, 36, 0.016, { maxAbsX: 0.175 }),
           mat
-        );
-        this.attachToBoneOrRoot(mesh, this.bones.chest ?? this.bones.spine);
+        ));
       }
 
       if (cat === 'pants_skirts') {
         const isSkirt = /skirt|kilt/.test(item.name.toLowerCase());
         if (isSkirt) {
           const lowerFrac = item.name.toLowerCase().includes('maxi') ? 0.14 : item.name.toLowerCase().includes('midi') ? 0.28 : 0.36;
-          const mesh = new THREE.Mesh(
-            this.buildPolarLoft(h * lowerFrac, h * 0.585, 12, 40, 0.02, {
+          this.addGarmentObject(new THREE.Mesh(
+            this.buildPolarLoft(h * lowerFrac, h * 0.585, 12, 40, 0.022, {
               maxAbsX: 0.19,
-              flareBottom: item.name.toLowerCase().includes('maxi') ? 0.12 : 0.08,
+              flareBottom: item.name.toLowerCase().includes('maxi') ? 0.12 : 0.085,
             }),
             mat
-          );
-          mesh.castShadow = true;
-          this.attachToBoneOrRoot(mesh, this.bones.hips);
+          ));
         } else {
-          // Pelvis shell tightly hugging Jen's hips → waist
-          const pelvis = new THREE.Mesh(
-            this.buildPolarLoft(h * 0.41, h * 0.59, 9, 36, 0.018, { maxAbsX: 0.2 }),
+          // Pelvis + Waist
+          this.addGarmentObject(new THREE.Mesh(
+            this.buildPolarLoft(h * 0.41, h * 0.59, 9, 36, 0.02, { maxAbsX: 0.2 }),
             mat
-          );
-          pelvis.castShadow = true;
-          this.attachToBoneOrRoot(pelvis, this.bones.hips);
+          ));
+          // Belt trim
+          const wp = interpolateJenProfile(58);
+          const belt = new THREE.Mesh(new THREE.TorusGeometry(wp.rx * 1.05 * this.fitTuning.ease, 0.018, 10, 32), accentMat);
+          belt.rotation.x = Math.PI / 2;
+          belt.position.set(wp.cx, h * 0.575 + dy, wp.cz);
+          belt.scale.set(1, wp.rz / wp.rx, 1);
+          this.addGarmentObject(belt);
 
-          // TWO separate tilted pant legs following Jen's EXACT leaning Left & straight Right leg centers!
+          // Separate left & right tilted pant legs hugging Jen's actual stance!
           (['left', 'right'] as const).forEach((side) => {
-            const legMesh = new THREE.Mesh(
-              this.buildPolarLoft(h * 0.075, h * 0.43, 14, 24, 0.015, {
-                maxAbsX: 0.34,
+            this.addGarmentObject(new THREE.Mesh(
+              this.buildPolarLoft(h * 0.075, h * 0.43, 14, 24, 0.018, {
+                maxAbsX: 0.36,
                 sideFilter: side,
                 minRadius: 0.048,
                 centerOverride: (y) => {
@@ -568,58 +650,42 @@ export class CharacterRig {
                 },
               }),
               mat
-            );
-            legMesh.castShadow = true;
-            this.attachToBoneOrRoot(
-              legMesh,
-              side === 'left' ? this.bones.leftUpLeg ?? this.bones.hips : this.bones.rightUpLeg ?? this.bones.hips
-            );
+            ));
           });
         }
       }
 
       if (cat === 'shirts_blouses') {
-        // Strictly span Waist (57%) → Collarbone/Shoulder (78.5%), narrow maxAbsX excludes hanging arms!
-        const mesh = new THREE.Mesh(
-          this.buildPolarLoft(h * 0.57, h * 0.785, 14, 40, 0.018, { maxAbsX: 0.17 }),
+        this.addGarmentObject(new THREE.Mesh(
+          this.buildPolarLoft(h * 0.57, h * 0.785, 14, 40, 0.022, { maxAbsX: 0.175 }),
           mat
-        );
-        mesh.castShadow = true;
-        this.attachToBoneOrRoot(mesh, this.bones.chest ?? this.bones.spine);
+        ));
       }
 
       if (cat === 'dresses') {
-        // Bodice (57% → 78%) + Flared Skirt (26% → 58.5%)
-        const bodice = new THREE.Mesh(
-          this.buildPolarLoft(h * 0.57, h * 0.78, 12, 36, 0.018, { maxAbsX: 0.17 }),
+        this.addGarmentObject(new THREE.Mesh(
+          this.buildPolarLoft(h * 0.57, h * 0.78, 12, 36, 0.022, { maxAbsX: 0.175 }),
           mat
-        );
-        bodice.castShadow = true;
-        this.attachToBoneOrRoot(bodice, this.bones.chest ?? this.bones.spine);
-
-        const skirt = new THREE.Mesh(
-          this.buildPolarLoft(h * 0.25, h * 0.585, 12, 40, 0.022, { maxAbsX: 0.2, flareBottom: 0.13 }),
+        ));
+        this.addGarmentObject(new THREE.Mesh(
+          this.buildPolarLoft(h * 0.25, h * 0.585, 12, 40, 0.025, { maxAbsX: 0.2, flareBottom: 0.13 }),
           mat
-        );
-        skirt.castShadow = true;
-        this.attachToBoneOrRoot(skirt, this.bones.hips);
+        ));
       }
 
       if (cat === 'hoodies_coats') {
         const isCoat = /coat|trench|duster|parka/.test(item.name.toLowerCase());
-        const botFrac = isCoat ? 0.36 : 0.53;
-        const body = new THREE.Mesh(
-          this.buildPolarLoft(h * botFrac, h * 0.80, 16, 40, 0.032, { maxAbsX: 0.21, flareBottom: isCoat ? 0.04 : 0 }),
+        this.addGarmentObject(new THREE.Mesh(
+          this.buildPolarLoft(h * (isCoat ? 0.36 : 0.53), h * 0.80, 16, 40, 0.036, {
+            maxAbsX: 0.21,
+            flareBottom: isCoat ? 0.045 : 0,
+          }),
           mat
-        );
-        body.castShadow = true;
-        this.attachToBoneOrRoot(body, this.bones.chest ?? this.bones.spine);
-
-        // Collar / hood ring
-        const hood = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.028, 10, 24), accentMat);
+        ));
+        const hood = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.03, 10, 24), accentMat);
         hood.rotation.x = Math.PI / 2 - 0.22;
-        hood.position.set(0, h * 0.805 + dy, -0.04);
-        this.attachToBoneOrRoot(hood, this.bones.neck ?? this.bones.chest);
+        hood.position.set(0, h * 0.805 + dy, -0.035);
+        this.addGarmentObject(hood);
       }
 
       if (cat === 'shoes') {
@@ -627,60 +693,56 @@ export class CharacterRig {
         (['left', 'right'] as const).forEach((side) => {
           const fb = this.getLegBounds(0.03, side);
           const fg = new THREE.Group();
-          const sole = new THREE.Mesh(
-            new THREE.BoxGeometry(fb.rx * 2.15, isBoot ? 0.042 : 0.03, fb.rz * 2.15),
-            accentMat
-          );
-          sole.position.set(fb.cx, 0.018 + dy, fb.cz);
+          const sole = new THREE.Mesh(new THREE.BoxGeometry(fb.rx * 2.2, isBoot ? 0.045 : 0.032, fb.rz * 2.2), accentMat);
+          sole.position.set(fb.cx, 0.02 + dy, fb.cz);
           fg.add(sole);
-
-          const upper = new THREE.Mesh(
-            new THREE.BoxGeometry(fb.rx * 2.05, isBoot ? 0.16 : 0.068, fb.rz * 1.95),
-            mat
-          );
-          upper.position.set(fb.cx, (isBoot ? 0.105 : 0.058) + dy, fb.cz - 0.01);
+          const upper = new THREE.Mesh(new THREE.BoxGeometry(fb.rx * 2.1, isBoot ? 0.17 : 0.072, fb.rz * 2.0), mat);
+          upper.position.set(fb.cx, (isBoot ? 0.11 : 0.062) + dy, fb.cz - 0.01);
           fg.add(upper);
-
-          this.attachToBoneOrRoot(fg, side === 'left' ? this.bones.leftFoot : this.bones.rightFoot);
+          this.addGarmentObject(fg);
         });
       }
 
       if (cat === 'piercings') {
-        const hb = this.getLegBounds(h * 0.90, 'left');
+        const hb = interpolateJenProfile(90);
         const pg = new THREE.Group();
-        const septum = new THREE.Mesh(new THREE.TorusGeometry(0.013, 0.003, 8, 16), accentMat);
-        septum.position.set(0, h * 0.895 + dy, hb.cz + 0.11);
+        const septum = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.0035, 8, 16), accentMat);
+        septum.position.set(0, h * 0.895 + dy, hb.cz + 0.12);
         pg.add(septum);
-        [-0.095, 0.095].forEach((ox) => {
-          const stud = new THREE.Mesh(new THREE.SphereGeometry(0.011, 10, 10), accentMat);
+        [-0.1, 0.1].forEach((ox) => {
+          const stud = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 10), accentMat);
           stud.position.set(ox, h * 0.905 + dy, hb.cz - 0.01);
           pg.add(stud);
         });
-        this.attachToBoneOrRoot(pg, this.bones.head);
+        this.addGarmentObject(pg);
       }
 
       if (cat === 'purses') {
         const bg = new THREE.Group();
-        const bx = 0.24;
+        const bx = 0.25;
         const by = h * 0.49 + dy;
-        const bag = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 0.08), mat);
+        const bag = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.19, 0.09), mat);
         bag.position.set(bx, by, 0.03);
-        bag.castShadow = true;
         bg.add(bag);
-        const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.028, 0.02), accentMat);
-        clasp.position.set(bx, by + 0.02, 0.075);
+        const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.03, 0.022), accentMat);
+        clasp.position.set(bx, by + 0.02, 0.08);
         bg.add(clasp);
-        const strap = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.01, 8, 28, Math.PI), accentMat);
+        const strap = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.012, 8, 28, Math.PI), accentMat);
         strap.position.set(bx - 0.05, by + 0.18, 0.02);
         strap.rotation.z = -0.35;
         bg.add(strap);
-        this.attachToBoneOrRoot(bg, this.bones.hips);
+        this.addGarmentObject(bg);
       }
     };
 
-    (Object.keys(equipped) as ClothingCategory[]).forEach((cat) => {
+    const categories = Object.keys(equipped) as ClothingCategory[];
+    categories.forEach((cat) => {
       const item = equipped[cat];
       if (item) addGarment(cat, item);
+    });
+    console.info('[CharacterRig] Applied outfit', {
+      items: categories.filter((c) => equipped[c]),
+      wardrobeMeshes: this.attachedGarments.length,
     });
   }
 
@@ -699,17 +761,17 @@ export class CharacterRig {
         }
       }
       this.mixer.update(delta);
+    }
+
+    // Subtle synced breathing/stride bounce so clothes move naturally with the character!
+    if (isMoving) {
+      this.fallbackWalkPhase += delta * 8.5;
+      const bob = Math.abs(Math.sin(this.fallbackWalkPhase)) * 0.028;
+      this.modelGroup.position.y = this.mixer ? 0 : bob;
+      this.wardrobeGroup.position.y = this.mixer ? Math.sin(this.fallbackWalkPhase * 2) * 0.006 : bob;
     } else {
-      if (isMoving) {
-        this.fallbackWalkPhase += delta * 8.5;
-        this.modelGroup.position.y = Math.abs(Math.sin(this.fallbackWalkPhase)) * 0.04;
-        this.wardrobeGroup.position.y = this.modelGroup.position.y;
-        this.modelGroup.rotation.z = Math.sin(this.fallbackWalkPhase * 0.5) * 0.025;
-      } else {
-        this.modelGroup.position.y *= 0.85;
-        this.wardrobeGroup.position.y = this.modelGroup.position.y;
-        this.modelGroup.rotation.z *= 0.85;
-      }
+      this.modelGroup.position.y *= 0.85;
+      this.wardrobeGroup.position.y *= 0.85;
     }
   }
 
@@ -718,7 +780,6 @@ export class CharacterRig {
     this.mixer = null;
     this.idleAction = null;
     this.walkAction = null;
-    this.primaryObj = null;
     this.bones = {};
     this.cachedVerts = [];
     while (this.modelGroup.children.length > 0) this.modelGroup.remove(this.modelGroup.children[0]);

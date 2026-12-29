@@ -57,20 +57,20 @@ export class MallEngine {
     this.scene.background = new THREE.Color('#c7e2ff');
     this.scene.fog = new THREE.FogExp2('#e4e0d8', 0.0022);
 
-    this.camera = new THREE.PerspectiveCamera(64, container.clientWidth / Math.max(1, container.clientHeight), 0.1, 360);
+    this.camera = new THREE.PerspectiveCamera(64, container.clientWidth / Math.max(1, container.clientHeight), 0.1, 520);
 
-    // Sunlit 2008 atrium hemisphere + directional skylight sun
-    const hemi = new THREE.HemisphereLight('#f0f9ff', '#bfb098', 1.25);
+    // Warm sunlit 2008 atrium hemisphere + skylight sun
+    const hemi = new THREE.HemisphereLight('#f0f9ff', '#bfb098', 1.35);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#fff6e0', 1.75);
-    sun.position.set(24, 58, 30);
+    const sun = new THREE.DirectionalLight('#fff6e0', 1.8);
+    sun.position.set(30, 72, 36);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
     sun.shadow.mapSize.height = 2048;
     sun.shadow.camera.near = 5;
-    sun.shadow.camera.far = 220;
-    const d = 105;
+    sun.shadow.camera.far = 280;
+    const d = 140;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
@@ -78,15 +78,15 @@ export class MallEngine {
     sun.shadow.bias = -0.0005;
     this.scene.add(sun);
 
-    const atriumFill = new THREE.PointLight('#fffbeb', 2.4, 95, 1.0);
-    atriumFill.position.set(0, 15, 6);
+    const atriumFill = new THREE.PointLight('#fffbeb', 2.8, 110, 1.0);
+    atriumFill.position.set(0, 13, 6);
     this.scene.add(atriumFill);
 
-    const fcFill = new THREE.PointLight('#fff7ed', 2.4, 80, 1.0);
-    fcFill.position.set(0, 13, -76);
+    const fcFill = new THREE.PointLight('#fff7ed', 2.8, 100, 1.0);
+    fcFill.position.set(0, 12.5, -80);
     this.scene.add(fcFill);
 
-    // Build massive 2-story Starlight Plaza
+    // Build massive Midway-style Starlight Plaza
     const textures = loadMallTextures(this.renderer);
     const built = buildStarlightMall(textures, config, this.renderer.capabilities.getMaxAnisotropy());
     this.scene.add(built.group);
@@ -98,8 +98,8 @@ export class MallEngine {
     this.fountainJet = built.fountainJet;
     this.elevatorCab = built.elevatorCab;
 
-    // Spawn at South Grand Atrium looking straight North across fountain, kiosks, food court & cineplex!
-    this.character.root.position.set(0, 0, 29);
+    // Spawn at South Grand Atrium looking straight North across fountain, kiosks, food court & 40-screen Cineplex!
+    this.character.root.position.set(0, 0, 32);
     this.scene.add(this.character.root);
     this.character.load(config.character);
 
@@ -184,16 +184,18 @@ export class MallEngine {
   };
 
   private getZoneName(x: number, z: number): string {
-    if (z < -100) return 'Starlight Cineplex (40 Screens)';
-    if (z < -56) return 'Food Court Rotunda';
-    if (z < -28) return 'North Concourse';
-    if (x > 64) return 'Gallery Pavilion (East Wing)';
-    if (x > 34) return 'East Concourse';
-    if (x < -64) return 'Arcade District (West Wing)';
-    if (x < -34) return 'West Concourse';
-    if (z > 64) return 'Fashion Flagships (South Wing)';
-    if (z > 32) return 'South Concourse';
-    return 'Grand Atrium Court';
+    if (z < -148) return 'Multiplex Auditorium Wing (40 Rooms)';
+    if (z < -112) return 'Starlight Cineplex Grand Lobby';
+    if (z < -58) return 'Food Court Pavilion';
+    if (z < -28) return 'North Storefront Concourse';
+    if (x > 82) return 'East 2-Story Gallery Museums';
+    if (x > 28) return 'East Storefront Concourse';
+    if (x < -82) return 'West Mega Arcade District';
+    if (x < -28) return 'West Storefront Concourse';
+    if (z > 36 && x < -11) return 'Raven & Thorn Flagship';
+    if (z > 36 && x > 11) return 'Harbor & Coast Flagship';
+    if (z > 36) return 'South Fashion Concourse';
+    return 'Grand Center Court Atrium';
   }
 
   private animate = () => {
@@ -217,7 +219,7 @@ export class MallEngine {
     const isMoving = move.lengthSq() > 0.001;
     if (isMoving) {
       move.normalize();
-      const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 19.5 : 10.5;
+      const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 26.0 : 12.5;
       this.character.root.position.x = Math.max(MALL_BOUNDS.minX, Math.min(MALL_BOUNDS.maxX, this.character.root.position.x + move.x * speed * delta));
       this.character.root.position.z = Math.max(MALL_BOUNDS.minZ, Math.min(MALL_BOUNDS.maxZ, this.character.root.position.z + move.z * speed * delta));
       this.character.root.rotation.y = Math.atan2(move.x, move.z);

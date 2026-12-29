@@ -293,15 +293,16 @@ export function App() {
             <div className="modal-body">
               <div className="item-grid">
                 {MALL_STORES.filter((s) => s.kind !== 'lease').map((s) => {
-                  const frontZ = s.rotationY === 0 ? s.position[2] + s.size[2] / 2 + 4 : s.rotationY === Math.PI ? s.position[2] - s.size[2] / 2 - 4 : s.position[2];
-                  const frontX = s.rotationY === Math.PI / 2 ? s.position[0] + s.size[2] / 2 + 4 : s.rotationY === -Math.PI / 2 ? s.position[0] - s.size[2] / 2 - 4 : s.position[0];
+                  const dist = s.size[2] / 2 + 5;
+                  const frontX = s.position[0] + Math.sin(s.rotationY) * dist;
+                  const frontZ = s.position[2] + Math.cos(s.rotationY) * dist;
                   return (
                     <button
                       key={s.id}
                       className="item-card"
                       style={{ textAlign: 'left', cursor: 'pointer' }}
                       onClick={() => {
-                        engineRef.current?.teleportTo(frontX, frontZ, s.rotationY === Math.PI ? Math.PI : 0);
+                        engineRef.current?.teleportTo(frontX, frontZ, s.rotationY);
                         setMapOpen(false);
                       }}
                     >
