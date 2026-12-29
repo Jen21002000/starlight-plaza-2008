@@ -1,54 +1,124 @@
 import * as THREE from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
-import type { CharacterUpload, ClothingCategory, ClothingItem } from '../types';
+import type { CharacterUpload, ClothingCategory, ClothingItem, FitTuning } from '../types';
+import { getFabricTexture } from './textures';
+
+interface BoneMap {
+  hips?: THREE.Bone;
+  spine?: THREE.Bone;
+  chest?: THREE.Bone;
+  neck?: THREE.Bone;
+  head?: THREE.Bone;
+  leftArm?: THREE.Bone;
+  rightArm?: THREE.Bone;
+  leftForeArm?: THREE.Bone;
+  rightForeArm?: THREE.Bone;
+  leftUpLeg?: THREE.Bone;
+  rightUpLeg?: THREE.Bone;
+  leftLeg?: THREE.Bone;
+  rightLeg?: THREE.Bone;
+  leftFoot?: THREE.Bone;
+  rightFoot?: THREE.Bone;
+}
+
+interface SliceMetrics {
+  cx: number;
+  cz: number;
+  rx: number;
+  rz: number;
+}
 
 export interface BodyMetrics {
   height: number;
-  width: number;
-  depth: number;
-  shoulderY: number;
-  chestY: number;
-  waistY: number;
   hipY: number;
+  waistY: number;
+  chestY: number;
+  shoulderY: number;
+  neckY: number;
+  headY: number;
   kneeY: number;
   ankleY: number;
-  headY: number;
-  chestRadiusX: number;
-  chestRadiusZ: number;
-  waistRadiusX: number;
-  waistRadiusZ: number;
-  hipRadiusX: number;
-  hipRadiusZ: number;
+  chest: SliceMetrics;
+  waist: SliceMetrics;
+  hip: SliceMetrics;
+  leftLegX: number;
+  rightLegX: number;
+  thighRadius: number;
+  calfRadius: number;
+  armRadius: number;
+  headRadius: number;
+}
+
+function matchBoneName(raw: string): keyof BoneMap | null {
+  const n = raw.toLowerCase().replace(/^mixamorig:?/, '').replace(/[^a-z0-9]/g, '');
+  if (n === 'hips' || n === 'pelvis' || n === 'root' && false) return 'hips';
+  if (n === 'spine' || n === 'waist' || n === 'spine01' || n === 'spine1') return 'spine';
+  if (n === 'chest' || n === 'upperchest' || n === 'spine02' || n === 'spine2' || n === 'spine03') return 'chest';
+  if (n === 'neck' || n === 'neck01') return 'neck';
+  if (n === 'head') return 'head';
+
+  const isLeft = n.includes('left') || n.startsWith('l') && !n.includes('leg') && !n.includes('lower') || n.endsWith('l');
+  const isRight = n.includes('right') || n.startsWith('r') && !n.includes('root') || n.endsWith('r');
+
+  if ((n.includes('upperarm') || n.includes('arm')) && !n.includes('fore') && !n.includes('lower')) {
+    if (isLeft && !isRight) return 'leftArm';
+    if (isRight && !isLeft) return 'rightArm';
+  }
+  if (n.includes('forearm') || n.includes('lowerarm')) {
+    if (isLeft && !isRight) return 'leftForeArm';
+    if (isRight && !isLeft) return 'rightForeArm';
+  }
+  if (n.includes('upleg') || n.includes('thigh') || n.includes('upperleg')) {
+    if (isLeft && !isRight) return 'leftUpLeg';
+    if (isRight && !isLeft) return 'rightUpLeg';
+  }
+  if ((n.includes('leg') || n.includes('shin') || n.includes('calf') || n.includes('lowerleg')) && !n.includes('up')) {
+    if (isLeft && !isRight) return 'leftLeg';
+    if (isRight && !isLeft) return 'rightLeg';
+  }
+  if (n.includes('foot') || n.includes('ankle')) {
+    if (isLeft && !isRight) return 'leftFoot';
+    if (isRight && !isLeft) return 'rightFoot';
+  }
+  return null;
 }
 
 export class CharacterRig {
   public root = new THREE.Group();
   public modelGroup = new THREE.Group();
   public wardrobeGroup = new THREE.Group();
+  private primaryObj: THREE.Object3D | null = null;
+  private bones: BoneMap = {};
+  private attachedGarments: THREE.Object3D[] = [];
   private mixer: THREE.AnimationMixer | null = null;
   private idleAction: THREE.AnimationAction | null = null;
   private walkAction: THREE.AnimationAction | null = null;
   private currentState: 'idle' | 'walk' = 'idle';
   private fallbackWalkPhase = 0;
   private isLoaded = false;
+  private fitTuning: FitTuning = { ease: 1.04, offsetY: 0 };
+  private lastEquipped: Partial<Record<ClothingCategory, ClothingItem>> = {};
+
   public metrics: BodyMetrics = {
     height: 1.72,
-    width: 0.48,
-    depth: 0.28,
-    shoulderY: 1.42,
-    chestY: 1.26,
-    waistY: 1.06,
     hipY: 0.90,
-    kneeY: 0.48,
-    ankleY: 0.12,
+    waistY: 1.05,
+    chestY: 1.27,
+    shoulderY: 1.41,
+    neckY: 1.48,
     headY: 1.59,
-    chestRadiusX: 0.18,
-    chestRadiusZ: 0.12,
-    waistRadiusX: 0.14,
-    waistRadiusZ: 0.10,
-    hipRadiusX: 0.18,
-    hipRadiusZ: 0.12,
+    kneeY: 0.49,
+    ankleY: 0.09,
+    chest: { cx: 0, cz: 0, rx: 0.16, rz: 0.11 },
+    waist: { cx: 0, cz: 0, rx: 0.13, rz: 0.095 },
+    hip: { cx: 0, cz: 0, rx: 0.17, rz: 0.115 },
+    leftLegX: 0.09,
+    rightLegX: -0.09,
+    thighRadius: 0.082,
+    calfRadius: 0.058,
+    armRadius: 0.048,
+    headRadius: 0.11,
   };
 
   constructor() {
@@ -62,16 +132,19 @@ export class CharacterRig {
     const fbxLoader = new FBXLoader();
     const texLoader = new THREE.TextureLoader();
 
-    // Load optional 3 PNGs for OBJ
+    // Load 4 optional PNG/JPEG/WebP textures: [0]=BaseColor, [1]=Normal, [2]=Metallic, [3]=Roughness
     const userTextures: (THREE.Texture | null)[] = await Promise.all(
-      upload.textureUrls.map(
-        (u) =>
+      [0, 1, 2, 3].map(
+        (idx) =>
           new Promise<THREE.Texture | null>((resolve) => {
+            const u = upload.textureUrls[idx];
             if (!u) return resolve(null);
             texLoader.load(
               u,
               (t) => {
-                t.colorSpace = THREE.SRGBColorSpace;
+                // Only BaseColor (index 0) is sRGB; Normal, Metallic, Roughness MUST be linear!
+                t.colorSpace = idx === 0 ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+                t.needsUpdate = true;
                 resolve(t);
               },
               undefined,
@@ -85,33 +158,26 @@ export class CharacterRig {
     let idleClip: THREE.AnimationClip | null = null;
     let walkClip: THREE.AnimationClip | null = null;
 
-    // Load FBX Idle (contains rig + mesh + textures ideally)
     if (upload.idleFbxUrl) {
       try {
         const fbx = await fbxLoader.loadAsync(upload.idleFbxUrl);
-        if (fbx.animations && fbx.animations.length > 0) {
-          idleClip = fbx.animations[0];
-        }
+        if (fbx.animations && fbx.animations.length > 0) idleClip = fbx.animations[0];
         primaryObj = fbx;
       } catch (err) {
         console.warn('Could not parse idle FBX:', err);
       }
     }
 
-    // Load FBX Walk (grab animation clip; if idle failed use this mesh)
     if (upload.walkFbxUrl) {
       try {
         const fbxWalk = await fbxLoader.loadAsync(upload.walkFbxUrl);
-        if (fbxWalk.animations && fbxWalk.animations.length > 0) {
-          walkClip = fbxWalk.animations[0];
-        }
+        if (fbxWalk.animations && fbxWalk.animations.length > 0) walkClip = fbxWalk.animations[0];
         if (!primaryObj) primaryObj = fbxWalk;
       } catch (err) {
         console.warn('Could not parse walk FBX:', err);
       }
     }
 
-    // If user also supplied an OBJ, load it as mesh fallback or texture reference
     if (upload.objUrl && !primaryObj) {
       try {
         primaryObj = await objLoader.loadAsync(upload.objUrl);
@@ -121,37 +187,38 @@ export class CharacterRig {
     }
 
     if (!primaryObj) {
-      // Smooth sculpted fallback mannequin so engine never crashes on bad files
       primaryObj = this.buildSmoothMannequin();
     }
 
-    // Apply optional user PNG textures if provided
-    const [diffuseTex, normalTex, roughTex] = userTextures;
+    // Apply optional user PNG/JPEG textures properly (BaseColor, Normal, Metallic, Roughness)
+    const [baseColorTex, normalTex, metallicTex, roughTex] = userTextures;
     primaryObj.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
         const mesh = child as THREE.Mesh;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
-        if (diffuseTex || normalTex || roughTex) {
-          const mat = new THREE.MeshStandardMaterial({
-            map: diffuseTex ?? undefined,
+        if (baseColorTex || normalTex || metallicTex || roughTex) {
+          mesh.material = new THREE.MeshStandardMaterial({
+            map: baseColorTex ?? undefined,
             normalMap: normalTex ?? undefined,
+            metalnessMap: metallicTex ?? undefined,
+            metalness: metallicTex ? 1.0 : 0.04,
             roughnessMap: roughTex ?? undefined,
-            roughness: 0.6,
-            metalness: 0.05,
+            roughness: roughTex ? 1.0 : 0.58,
             side: THREE.DoubleSide,
           });
-          mesh.material = mat;
         }
       }
     });
 
-    // Normalize character to ~1.72m tall standing on Y=0
+    // Normalize character to ~1.72m tall grounded on Y=0
+    primaryObj.updateMatrixWorld(true);
     const rawBox = new THREE.Box3().setFromObject(primaryObj);
     const size = new THREE.Vector3();
     rawBox.getSize(size);
     const scale = size.y > 0.001 ? 1.72 / size.y : 1;
     primaryObj.scale.setScalar(scale);
+    primaryObj.updateMatrixWorld(true);
 
     const scaledBox = new THREE.Box3().setFromObject(primaryObj);
     const center = new THREE.Vector3();
@@ -159,11 +226,25 @@ export class CharacterRig {
     primaryObj.position.x -= center.x;
     primaryObj.position.z -= center.z;
     primaryObj.position.y -= scaledBox.min.y;
+    primaryObj.updateMatrixWorld(true);
 
+    this.primaryObj = primaryObj;
     this.modelGroup.add(primaryObj);
-    this.measureBody(primaryObj);
 
-    // Bind animations if available
+    // Detect skeleton bones
+    this.bones = {};
+    primaryObj.traverse((obj) => {
+      if ((obj as THREE.Bone).isBone) {
+        const slot = matchBoneName(obj.name);
+        if (slot && !this.bones[slot]) {
+          this.bones[slot] = obj as THREE.Bone;
+        }
+      }
+    });
+
+    // Measure accurate anatomical joints & vertex cross-sections BEFORE animation drifts
+    this.measureAnatomicalMetrics(primaryObj);
+
     if (idleClip || walkClip) {
       this.mixer = new THREE.AnimationMixer(primaryObj);
       if (idleClip) {
@@ -178,33 +259,107 @@ export class CharacterRig {
     }
 
     this.isLoaded = true;
+    // Re-apply outfit cleanly if user had anything equipped
+    this.applyOutfit(this.lastEquipped, this.fitTuning);
   }
 
-  private measureBody(obj: THREE.Object3D) {
+  private getBoneWorldPos(bone?: THREE.Bone): THREE.Vector3 | null {
+    if (!bone) return null;
+    const v = new THREE.Vector3();
+    bone.getWorldPosition(v);
+    this.root.worldToLocal(v);
+    return v;
+  }
+
+  /**
+   * Measures exact horizontal slice bounds directly from mesh vertices (not T-pose box guesses!)
+   * so shirts stay on torso, pants wrap actual legs, and shoes hug feet.
+   */
+  private measureSlice(obj: THREE.Object3D, yTarget: number, halfBand: number, maxAbsX = 0.25): SliceMetrics {
+    const v = new THREE.Vector3();
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    let count = 0;
+
+    obj.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const mesh = child as THREE.Mesh;
+        const pos = mesh.geometry?.attributes?.position;
+        if (!pos) return;
+        const step = Math.max(1, Math.floor(pos.count / 1800));
+        for (let i = 0; i < pos.count; i += step) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+          this.root.worldToLocal(v);
+          if (Math.abs(v.y - yTarget) <= halfBand && Math.abs(v.x) <= maxAbsX) {
+            if (v.x < minX) minX = v.x;
+            if (v.x > maxX) maxX = v.x;
+            if (v.z < minZ) minZ = v.z;
+            if (v.z > maxZ) maxZ = v.z;
+            count++;
+          }
+        }
+      }
+    });
+
+    if (count < 4) {
+      return { cx: 0, cz: 0, rx: 0.15, rz: 0.11 };
+    }
+    return {
+      cx: (minX + maxX) * 0.5,
+      cz: (minZ + maxZ) * 0.5,
+      rx: Math.max(0.08, Math.min(0.28, (maxX - minX) * 0.5)),
+      rz: Math.max(0.06, Math.min(0.22, (maxZ - minZ) * 0.5)),
+    };
+  }
+
+  private measureAnatomicalMetrics(obj: THREE.Object3D) {
+    obj.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(obj);
-    const s = new THREE.Vector3();
-    box.getSize(s);
-    const h = Math.max(1.2, s.y);
-    const w = Math.max(0.32, Math.min(0.8, s.x));
-    const d = Math.max(0.20, Math.min(0.45, s.z));
+    const h = Math.max(1.2, box.max.y - box.min.y);
+
+    const hipP = this.getBoneWorldPos(this.bones.hips);
+    const spineP = this.getBoneWorldPos(this.bones.spine);
+    const chestP = this.getBoneWorldPos(this.bones.chest);
+    const neckP = this.getBoneWorldPos(this.bones.neck);
+    const headP = this.getBoneWorldPos(this.bones.head);
+    const lLegP = this.getBoneWorldPos(this.bones.leftLeg);
+    const rLegP = this.getBoneWorldPos(this.bones.rightLeg);
+    const lUpLegP = this.getBoneWorldPos(this.bones.leftUpLeg);
+    const rUpLegP = this.getBoneWorldPos(this.bones.rightUpLeg);
+    const lFootP = this.getBoneWorldPos(this.bones.leftFoot);
+
+    const hipY = hipP ? hipP.y : h * 0.52;
+    const waistY = spineP ? spineP.y : h * 0.61;
+    const chestY = chestP ? chestP.y : h * 0.72;
+    const neckY = neckP ? neckP.y : h * 0.855;
+    const headY = headP ? headP.y + 0.08 : h * 0.92;
+    const shoulderY = neckY - 0.05;
+    const kneeY = lLegP ? lLegP.y : h * 0.285;
+    const ankleY = lFootP ? lFootP.y : h * 0.06;
+
+    // Limit maxAbsX to avoid catching wide T-posed arms when measuring waist/chest/hips
+    const chestSlice = this.measureSlice(obj, chestY, 0.065, 0.22);
+    const waistSlice = this.measureSlice(obj, waistY, 0.055, 0.19);
+    const hipSlice = this.measureSlice(obj, hipY, 0.065, 0.23);
 
     this.metrics = {
       height: h,
-      width: w,
-      depth: d,
-      shoulderY: h * 0.825,
-      chestY: h * 0.73,
-      waistY: h * 0.615,
-      hipY: h * 0.52,
-      kneeY: h * 0.28,
-      ankleY: h * 0.07,
-      headY: h * 0.92,
-      chestRadiusX: w * 0.34,
-      chestRadiusZ: d * 0.44,
-      waistRadiusX: w * 0.27,
-      waistRadiusZ: d * 0.36,
-      hipRadiusX: w * 0.34,
-      hipRadiusZ: d * 0.44,
+      hipY,
+      waistY,
+      chestY,
+      shoulderY,
+      neckY,
+      headY,
+      kneeY,
+      ankleY,
+      chest: chestSlice,
+      waist: waistSlice,
+      hip: hipSlice,
+      leftLegX: lUpLegP ? lUpLegP.x : lLegP ? lLegP.x : 0.09,
+      rightLegX: rUpLegP ? rUpLegP.x : rLegP ? rLegP.x : -0.09,
+      thighRadius: Math.max(0.065, Math.min(0.11, hipSlice.rx * 0.49)),
+      calfRadius: Math.max(0.048, Math.min(0.085, hipSlice.rx * 0.36)),
+      armRadius: Math.max(0.038, Math.min(0.068, chestSlice.rx * 0.28)),
+      headRadius: 0.105,
     };
   }
 
@@ -214,12 +369,12 @@ export class CharacterRig {
     const hair = new THREE.MeshStandardMaterial({ color: '#2b1d14', roughness: 0.7 });
 
     const lathePts = [
-      new THREE.Vector2(0.01, 0.82),
-      new THREE.Vector2(0.16, 0.86),
-      new THREE.Vector2(0.17, 0.94),
-      new THREE.Vector2(0.125, 1.08),
-      new THREE.Vector2(0.155, 1.24),
-      new THREE.Vector2(0.17, 1.38),
+      new THREE.Vector2(0.01, 0.84),
+      new THREE.Vector2(0.155, 0.88),
+      new THREE.Vector2(0.168, 0.96),
+      new THREE.Vector2(0.125, 1.09),
+      new THREE.Vector2(0.155, 1.25),
+      new THREE.Vector2(0.165, 1.39),
       new THREE.Vector2(0.06, 1.46),
       new THREE.Vector2(0.055, 1.52),
     ];
@@ -227,12 +382,12 @@ export class CharacterRig {
     torso.scale.set(1, 1, 0.72);
     g.add(torso);
 
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.115, 24, 24), skin);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 24, 24), skin);
     head.scale.set(0.92, 1.08, 0.96);
     head.position.y = 1.60;
     g.add(head);
 
-    const hairMesh = new THREE.Mesh(new THREE.SphereGeometry(0.122, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.6), hair);
+    const hairMesh = new THREE.Mesh(new THREE.SphereGeometry(0.116, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.6), hair);
     hairMesh.position.set(0, 1.62, -0.01);
     g.add(hairMesh);
 
@@ -252,11 +407,15 @@ export class CharacterRig {
   }
 
   private createGarmentMaterial(item: ClothingItem): THREE.MeshStandardMaterial {
+    const tex = getFabricTexture(item.materialStyle, item.colorHex, item.accentHex);
     const props: THREE.MeshStandardMaterialParameters = {
-      color: item.colorHex,
+      map: tex,
       side: THREE.DoubleSide,
-      roughness: 0.75,
-      metalness: 0.05,
+      roughness: 0.78,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     };
     switch (item.materialStyle) {
       case 'leather':
@@ -264,25 +423,26 @@ export class CharacterRig {
         props.metalness = 0.18;
         break;
       case 'satin':
-        props.roughness = 0.35;
+        props.roughness = 0.34;
         props.metalness = 0.22;
         break;
       case 'velvet':
-        props.roughness = 0.95;
+        props.roughness = 0.96;
         props.metalness = 0.02;
         break;
       case 'denim':
-        props.roughness = 0.88;
+        props.roughness = 0.9;
         props.metalness = 0.02;
         break;
       case 'lace':
         props.roughness = 0.7;
         props.transparent = true;
-        props.opacity = 0.88;
+        props.opacity = 0.9;
         break;
       case 'metal':
-        props.roughness = 0.18;
-        props.metalness = 0.92;
+        props.roughness = 0.16;
+        props.metalness = 0.94;
+        props.color = item.accentHex;
         break;
       case 'knit':
         props.roughness = 0.92;
@@ -293,212 +453,344 @@ export class CharacterRig {
   }
 
   /**
-   * Builds smooth, sculpted, conformal 3D clothing & accessory meshes fitted
-   * directly to the loaded character's measured silhouette (never blocky boxes).
+   * Attaches a garment created in character-root space directly onto a real skeleton bone,
+   * converting position/rotation/scale cleanly so garments follow animations seamlessly!
    */
-  public applyOutfit(equipped: Partial<Record<ClothingCategory, ClothingItem>>) {
-    while (this.wardrobeGroup.children.length > 0) {
-      const child = this.wardrobeGroup.children[0];
-      this.wardrobeGroup.remove(child);
+  private attachToBoneOrRoot(garment: THREE.Object3D, bone?: THREE.Bone) {
+    if (bone && this.primaryObj) {
+      this.root.updateMatrixWorld(true);
+      this.wardrobeGroup.add(garment);
+      // Use Three.js attach() to preserve exact world transform while reparenting onto the bone!
+      bone.attach(garment);
+    } else {
+      this.wardrobeGroup.add(garment);
     }
+    this.attachedGarments.push(garment);
+  }
 
+  private clearWardrobe() {
+    for (const g of this.attachedGarments) {
+      g.parent?.remove(g);
+    }
+    this.attachedGarments = [];
+    while (this.wardrobeGroup.children.length > 0) {
+      this.wardrobeGroup.remove(this.wardrobeGroup.children[0]);
+    }
+  }
+
+  public setFitTuning(tuning: FitTuning) {
+    this.fitTuning = tuning;
+    this.applyOutfit(this.lastEquipped, tuning);
+  }
+
+  /**
+   * Builds bone-bound, cross-section-measured clothing layers with real fabric textures.
+   * Shirts bind to Chest/Spine + Arm bones; Pants bind to Hips + Thigh + Calf bones;
+   * Shoes bind to Feet; Piercings bind to Head.
+   */
+  public applyOutfit(equipped: Partial<Record<ClothingCategory, ClothingItem>>, tuning?: FitTuning) {
+    this.lastEquipped = equipped;
+    if (tuning) this.fitTuning = tuning;
+    this.clearWardrobe();
+
+    if (!this.isLoaded) return;
+
+    // Temporarily snapshot bone rest pose if mixer exists so garments align squarely in rest orientation
+    this.root.updateMatrixWorld(true);
     const m = this.metrics;
-    const zScale = m.chestRadiusZ / Math.max(0.05, m.chestRadiusX);
+    const ease = this.fitTuning.ease;
+    const dy = this.fitTuning.offsetY;
 
     const addGarment = (cat: ClothingCategory, item: ClothingItem) => {
       const mat = this.createGarmentMaterial(item);
       const accentMat = new THREE.MeshStandardMaterial({
         color: item.accentHex,
-        roughness: 0.35,
-        metalness: cat === 'piercings' ? 0.9 : 0.25,
+        roughness: 0.32,
+        metalness: cat === 'piercings' ? 0.92 : 0.28,
       });
 
-      const layer = new THREE.Group();
+      const cx = m.waist.cx;
+      const cz = m.waist.cz;
 
       if (cat === 'underwear') {
+        const g = new THREE.Group();
         const pts = [
-          new THREE.Vector2(m.hipRadiusX * 0.92, m.hipY - 0.11),
-          new THREE.Vector2(m.hipRadiusX * 1.03, m.hipY - 0.02),
-          new THREE.Vector2(m.waistRadiusX * 1.04, m.hipY + 0.08),
+          new THREE.Vector2(m.hip.rx * 0.85 * ease, m.hipY - 0.11 + dy),
+          new THREE.Vector2(m.hip.rx * 1.03 * ease, m.hipY - 0.01 + dy),
+          new THREE.Vector2(m.waist.rx * 1.04 * ease, m.hipY + 0.08 + dy),
         ];
         const mesh = new THREE.Mesh(new THREE.LatheGeometry(pts, 32), mat);
-        mesh.scale.set(1, 1, zScale * 1.03);
-        layer.add(mesh);
+        mesh.position.set(m.hip.cx, 0, m.hip.cz);
+        mesh.scale.set(1, 1, (m.hip.rz / m.hip.rx) * 1.04);
+        g.add(mesh);
+        this.attachToBoneOrRoot(g, this.bones.hips);
       }
 
       if (cat === 'bras') {
-        const band = new THREE.Mesh(
-          new THREE.TorusGeometry(m.chestRadiusX * 0.96, 0.022, 12, 32),
-          mat
-        );
+        const g = new THREE.Group();
+        const zR = m.chest.rz / m.chest.rx;
+        const band = new THREE.Mesh(new THREE.TorusGeometry(m.chest.rx * 0.98 * ease, 0.018, 10, 32), mat);
         band.rotation.x = Math.PI / 2;
-        band.position.y = m.chestY - 0.06;
-        band.scale.set(1, zScale * 1.06, 1);
-        layer.add(band);
+        band.position.set(m.chest.cx, m.chestY - 0.055 + dy, m.chest.cz);
+        band.scale.set(1, zR * 1.05, 1);
+        g.add(band);
 
-        [-0.065, 0.065].forEach((ox) => {
-          const cup = new THREE.Mesh(new THREE.SphereGeometry(0.078, 20, 16), mat);
-          cup.position.set(ox, m.chestY - 0.01, m.chestRadiusZ * 0.72);
-          cup.scale.set(1.0, 0.92, 0.75);
-          layer.add(cup);
+        [-0.058, 0.058].forEach((ox) => {
+          const cup = new THREE.Mesh(new THREE.SphereGeometry(0.068 * ease, 18, 14), mat);
+          cup.position.set(m.chest.cx + ox, m.chestY - 0.005 + dy, m.chest.cz + m.chest.rz * 0.7);
+          cup.scale.set(1.0, 0.9, 0.72);
+          g.add(cup);
         });
+        this.attachToBoneOrRoot(g, this.bones.chest ?? this.bones.spine);
       }
 
       if (cat === 'pants_skirts') {
         const isSkirt = item.name.toLowerCase().includes('skirt') || item.name.toLowerCase().includes('kilt');
         if (isSkirt) {
-          const length = item.name.toLowerCase().includes('maxi') ? 0.68 : item.name.toLowerCase().includes('midi') ? 0.46 : 0.30;
+          const g = new THREE.Group();
+          const len = item.name.toLowerCase().includes('maxi') ? 0.62 : item.name.toLowerCase().includes('midi') ? 0.44 : 0.28;
           const pts = [
-            new THREE.Vector2(m.hipRadiusX * 1.32, m.hipY - length),
-            new THREE.Vector2(m.hipRadiusX * 1.14, m.hipY - length * 0.45),
-            new THREE.Vector2(m.waistRadiusX * 1.08, m.waistY - 0.02),
+            new THREE.Vector2(m.hip.rx * 1.28 * ease, m.hipY - len + dy),
+            new THREE.Vector2(m.hip.rx * 1.12 * ease, m.hipY - len * 0.4 + dy),
+            new THREE.Vector2(m.waist.rx * 1.06 * ease, m.waistY - 0.01 + dy),
           ];
           const skirt = new THREE.Mesh(new THREE.LatheGeometry(pts, 36), mat);
-          skirt.scale.set(1, 1, zScale * 1.1);
+          skirt.position.set(m.hip.cx, 0, m.hip.cz);
+          skirt.scale.set(1, 1, (m.hip.rz / m.hip.rx) * 1.08);
           skirt.castShadow = true;
-          layer.add(skirt);
+          g.add(skirt);
+
+          const belt = new THREE.Mesh(new THREE.TorusGeometry(m.waist.rx * 1.08 * ease, 0.016, 10, 32), accentMat);
+          belt.rotation.x = Math.PI / 2;
+          belt.position.set(cx, m.waistY - 0.01 + dy, cz);
+          belt.scale.set(1, (m.waist.rz / m.waist.rx) * 1.08, 1);
+          g.add(belt);
+          this.attachToBoneOrRoot(g, this.bones.hips);
         } else {
-          // Tailored fitted pants
-          [-0.088, 0.088].forEach((x) => {
-            const legPts = [
-              new THREE.Vector2(0.068, m.ankleY),
-              new THREE.Vector2(0.065, m.kneeY),
-              new THREE.Vector2(0.088, m.hipY - 0.04),
+          // Pelvis + belt attached to Hips
+          const pelvisG = new THREE.Group();
+          const pelvPts = [
+            new THREE.Vector2(m.hip.rx * 1.05 * ease, m.hipY - 0.08 + dy),
+            new THREE.Vector2(m.hip.rx * 1.07 * ease, m.hipY + 0.02 + dy),
+            new THREE.Vector2(m.waist.rx * 1.07 * ease, m.waistY - 0.01 + dy),
+          ];
+          const pelvis = new THREE.Mesh(new THREE.LatheGeometry(pelvPts, 32), mat);
+          pelvis.position.set(m.hip.cx, 0, m.hip.cz);
+          pelvis.scale.set(1, 1, (m.hip.rz / m.hip.rx) * 1.07);
+          pelvisG.add(pelvis);
+
+          const belt = new THREE.Mesh(new THREE.TorusGeometry(m.waist.rx * 1.08 * ease, 0.017, 10, 32), accentMat);
+          belt.rotation.x = Math.PI / 2;
+          belt.position.set(cx, m.waistY - 0.01 + dy, cz);
+          belt.scale.set(1, (m.waist.rz / m.waist.rx) * 1.08, 1);
+          pelvisG.add(belt);
+          this.attachToBoneOrRoot(pelvisG, this.bones.hips);
+
+          // Left & Right upper pant legs bound to UpLeg bones
+          const legPairs: [number, THREE.Bone | undefined, THREE.Bone | undefined][] = [
+            [m.leftLegX, this.bones.leftUpLeg, this.bones.leftLeg],
+            [m.rightLegX, this.bones.rightUpLeg, this.bones.rightLeg],
+          ];
+          legPairs.forEach(([lx, upBone, lowBone]) => {
+            const thighG = new THREE.Group();
+            const thighPts = [
+              new THREE.Vector2(m.calfRadius * 1.12 * ease, m.kneeY + dy),
+              new THREE.Vector2(m.thighRadius * 1.08 * ease, m.hipY - 0.04 + dy),
             ];
-            const leg = new THREE.Mesh(new THREE.LatheGeometry(legPts, 24), mat);
-            leg.position.x = x;
-            leg.castShadow = true;
-            layer.add(leg);
+            const thigh = new THREE.Mesh(new THREE.LatheGeometry(thighPts, 24), mat);
+            thigh.position.set(lx, 0, m.hip.cz);
+            thigh.castShadow = true;
+            thighG.add(thigh);
+            this.attachToBoneOrRoot(thighG, upBone ?? this.bones.hips);
+
+            const shinG = new THREE.Group();
+            const shinPts = [
+              new THREE.Vector2(m.calfRadius * 1.02 * ease, m.ankleY + 0.02 + dy),
+              new THREE.Vector2(m.calfRadius * 1.12 * ease, m.kneeY + dy),
+            ];
+            const shin = new THREE.Mesh(new THREE.LatheGeometry(shinPts, 24), mat);
+            shin.position.set(lx, 0, m.hip.cz);
+            shin.castShadow = true;
+            shinG.add(shin);
+            this.attachToBoneOrRoot(shinG, lowBone ?? upBone ?? this.bones.hips);
           });
-          const pelvis = new THREE.Mesh(
-            new THREE.CylinderGeometry(m.waistRadiusX * 1.06, m.hipRadiusX * 1.06, 0.19, 28),
-            mat
-          );
-          pelvis.position.y = m.hipY + 0.02;
-          pelvis.scale.set(1, 1, zScale * 1.06);
-          layer.add(pelvis);
         }
-        // Accent belt
-        const belt = new THREE.Mesh(new THREE.TorusGeometry(m.waistRadiusX * 1.08, 0.018, 10, 32), accentMat);
-        belt.rotation.x = Math.PI / 2;
-        belt.position.y = m.waistY - 0.03;
-        belt.scale.set(1, zScale * 1.08, 1);
-        layer.add(belt);
       }
 
       if (cat === 'shirts_blouses') {
+        const torsoG = new THREE.Group();
+        const zR = m.chest.rz / m.chest.rx;
+        // Strictly span Waist → Neck (NEVER drops below waist into legs!)
         const pts = [
-          new THREE.Vector2(m.waistRadiusX * 1.08, m.waistY - 0.06),
-          new THREE.Vector2(m.waistRadiusX * 1.04, m.waistY + 0.05),
-          new THREE.Vector2(m.chestRadiusX * 1.09, m.chestY),
-          new THREE.Vector2(m.chestRadiusX * 1.02, m.shoulderY - 0.02),
-          new THREE.Vector2(0.075, m.shoulderY + 0.02),
+          new THREE.Vector2(m.waist.rx * 1.08 * ease, m.waistY + 0.01 + dy),
+          new THREE.Vector2(m.waist.rx * 1.06 * ease, m.waistY + 0.09 + dy),
+          new THREE.Vector2(m.chest.rx * 1.10 * ease, m.chestY + dy),
+          new THREE.Vector2(m.chest.rx * 1.05 * ease, m.shoulderY + dy),
+          new THREE.Vector2(0.072, m.neckY - 0.01 + dy),
         ];
         const torso = new THREE.Mesh(new THREE.LatheGeometry(pts, 32), mat);
-        torso.scale.set(1, 1, zScale * 1.09);
+        torso.position.set(m.chest.cx, 0, m.chest.cz);
+        torso.scale.set(1, 1, zR * 1.1);
         torso.castShadow = true;
-        layer.add(torso);
+        torsoG.add(torso);
 
-        // Smooth sleeves
-        const longSleeve = item.name.toLowerCase().includes('long') || item.name.toLowerCase().includes('flannel') || item.name.toLowerCase().includes('sleeve');
-        [-0.21, 0.21].forEach((x, idx) => {
+        // Clean collar trim
+        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.012, 8, 24), accentMat);
+        collar.rotation.x = Math.PI / 2;
+        collar.position.set(m.chest.cx, m.neckY - 0.02 + dy, m.chest.cz);
+        torsoG.add(collar);
+        this.attachToBoneOrRoot(torsoG, this.bones.chest ?? this.bones.spine);
+
+        // Sleeves bound individually to LeftArm / RightArm bones so they follow animations!
+        const longSleeve = /long|flannel|raglan|sleeve/.test(item.name.toLowerCase());
+        const armPairs: [number, THREE.Bone | undefined][] = [
+          [m.chest.rx + m.armRadius * 0.9, this.bones.leftArm],
+          [-(m.chest.rx + m.armRadius * 0.9), this.bones.rightArm],
+        ];
+        armPairs.forEach(([ax, armBone], idx) => {
+          const slG = new THREE.Group();
+          const armPos = this.getBoneWorldPos(armBone);
           const sl = new THREE.Mesh(
-            new THREE.CapsuleGeometry(0.054, longSleeve ? 0.42 : 0.14, 10, 16),
+            new THREE.CapsuleGeometry(m.armRadius * 1.2 * ease, longSleeve ? 0.34 : 0.12, 8, 14),
             mat
           );
-          sl.position.set(x, longSleeve ? m.shoulderY - 0.24 : m.shoulderY - 0.10, 0);
-          sl.rotation.z = idx === 0 ? 0.16 : -0.16;
-          layer.add(sl);
+          if (armPos) {
+            sl.position.set(armPos.x + (idx === 0 ? 0.06 : -0.06), armPos.y - (longSleeve ? 0.14 : 0.04) + dy, armPos.z);
+          } else {
+            sl.position.set(ax, m.shoulderY - (longSleeve ? 0.18 : 0.08) + dy, m.chest.cz);
+          }
+          slG.add(sl);
+          this.attachToBoneOrRoot(slG, armBone ?? this.bones.chest ?? this.bones.spine);
         });
       }
 
       if (cat === 'dresses') {
-        const pts = [
-          new THREE.Vector2(m.hipRadiusX * 1.48, m.kneeY + 0.04),
-          new THREE.Vector2(m.hipRadiusX * 1.15, m.hipY),
-          new THREE.Vector2(m.waistRadiusX * 1.06, m.waistY),
-          new THREE.Vector2(m.chestRadiusX * 1.10, m.chestY),
-          new THREE.Vector2(m.chestRadiusX * 0.98, m.shoulderY - 0.02),
+        const zR = m.chest.rz / m.chest.rx;
+        // Upper bodice → Chest bone
+        const bodiceG = new THREE.Group();
+        const bPts = [
+          new THREE.Vector2(m.waist.rx * 1.06 * ease, m.waistY + dy),
+          new THREE.Vector2(m.chest.rx * 1.11 * ease, m.chestY + dy),
+          new THREE.Vector2(m.chest.rx * 0.98 * ease, m.shoulderY + dy),
         ];
-        const dress = new THREE.Mesh(new THREE.LatheGeometry(pts, 36), mat);
-        dress.scale.set(1, 1, zScale * 1.10);
-        dress.castShadow = true;
-        layer.add(dress);
+        const bodice = new THREE.Mesh(new THREE.LatheGeometry(bPts, 32), mat);
+        bodice.position.set(m.chest.cx, 0, m.chest.cz);
+        bodice.scale.set(1, 1, zR * 1.1);
+        bodice.castShadow = true;
+        bodiceG.add(bodice);
+        this.attachToBoneOrRoot(bodiceG, this.bones.chest ?? this.bones.spine);
+
+        // Flared skirt → Hips bone
+        const skirtG = new THREE.Group();
+        const sPts = [
+          new THREE.Vector2(m.hip.rx * 1.45 * ease, m.kneeY + 0.05 + dy),
+          new THREE.Vector2(m.hip.rx * 1.14 * ease, m.hipY + dy),
+          new THREE.Vector2(m.waist.rx * 1.06 * ease, m.waistY + 0.01 + dy),
+        ];
+        const skirt = new THREE.Mesh(new THREE.LatheGeometry(sPts, 36), mat);
+        skirt.position.set(m.hip.cx, 0, m.hip.cz);
+        skirt.scale.set(1, 1, (m.hip.rz / m.hip.rx) * 1.1);
+        skirt.castShadow = true;
+        skirtG.add(skirt);
+        this.attachToBoneOrRoot(skirtG, this.bones.hips);
       }
 
       if (cat === 'hoodies_coats') {
-        const isCoat = item.name.toLowerCase().includes('coat') || item.name.toLowerCase().includes('trench') || item.name.toLowerCase().includes('duster');
-        const bottomY = isCoat ? m.kneeY + 0.08 : m.hipY - 0.02;
+        const zR = m.chest.rz / m.chest.rx;
+        const g = new THREE.Group();
+        const isCoat = /coat|trench|duster|parka/.test(item.name.toLowerCase());
+        const bottomY = isCoat ? m.hipY - 0.16 : m.waistY - 0.04;
         const pts = [
-          new THREE.Vector2(isCoat ? m.hipRadiusX * 1.32 : m.waistRadiusX * 1.22, bottomY),
-          new THREE.Vector2(m.chestRadiusX * 1.22, m.chestY),
-          new THREE.Vector2(m.chestRadiusX * 1.18, m.shoulderY),
-          new THREE.Vector2(0.095, m.shoulderY + 0.03),
+          new THREE.Vector2((isCoat ? m.hip.rx * 1.2 : m.waist.rx * 1.18) * ease, bottomY + dy),
+          new THREE.Vector2(m.chest.rx * 1.22 * ease, m.chestY + dy),
+          new THREE.Vector2(m.chest.rx * 1.16 * ease, m.shoulderY + 0.01 + dy),
+          new THREE.Vector2(0.09, m.neckY + dy),
         ];
         const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 32), mat);
-        body.scale.set(1, 1, zScale * 1.18);
+        body.position.set(m.chest.cx, 0, m.chest.cz);
+        body.scale.set(1, 1, zR * 1.18);
         body.castShadow = true;
-        layer.add(body);
+        g.add(body);
 
-        // Hood / collar
-        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.036, 12, 24), accentMat);
-        collar.rotation.x = Math.PI / 2 - 0.2;
-        collar.position.set(0, m.shoulderY + 0.03, -0.02);
-        layer.add(collar);
+        const hood = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.032, 10, 24), accentMat);
+        hood.rotation.x = Math.PI / 2 - 0.25;
+        hood.position.set(m.chest.cx, m.neckY + 0.01 + dy, m.chest.cz - 0.03);
+        g.add(hood);
+        this.attachToBoneOrRoot(g, this.bones.chest ?? this.bones.spine);
 
-        [-0.23, 0.23].forEach((x, idx) => {
-          const sl = new THREE.Mesh(new THREE.CapsuleGeometry(0.064, 0.46, 10, 16), mat);
-          sl.position.set(x, m.shoulderY - 0.26, 0);
-          sl.rotation.z = idx === 0 ? 0.16 : -0.16;
-          layer.add(sl);
+        // Thick sleeves bound to LeftArm / RightArm
+        [this.bones.leftArm, this.bones.rightArm].forEach((armBone, idx) => {
+          const slG = new THREE.Group();
+          const armPos = this.getBoneWorldPos(armBone);
+          const sl = new THREE.Mesh(new THREE.CapsuleGeometry(m.armRadius * 1.38 * ease, 0.36, 8, 14), mat);
+          if (armPos) sl.position.set(armPos.x + (idx === 0 ? 0.07 : -0.07), armPos.y - 0.14 + dy, armPos.z);
+          else sl.position.set((idx === 0 ? 1 : -1) * (m.chest.rx + 0.06), m.shoulderY - 0.22 + dy, m.chest.cz);
+          slG.add(sl);
+          this.attachToBoneOrRoot(slG, armBone ?? this.bones.chest ?? this.bones.spine);
         });
       }
 
       if (cat === 'shoes') {
         const isBoot = item.name.toLowerCase().includes('boot');
-        [-0.088, 0.088].forEach((x) => {
-          const sole = new THREE.Mesh(new THREE.BoxGeometry(0.105, isBoot ? 0.05 : 0.035, 0.22), accentMat);
-          sole.position.set(x, isBoot ? 0.025 : 0.018, 0.045);
-          layer.add(sole);
+        const footPairs: [number, THREE.Bone | undefined][] = [
+          [m.leftLegX, this.bones.leftFoot],
+          [m.rightLegX, this.bones.rightFoot],
+        ];
+        footPairs.forEach(([fx, footBone]) => {
+          const fg = new THREE.Group();
+          const fp = this.getBoneWorldPos(footBone);
+          const x = fp ? fp.x : fx;
+          const z = fp ? fp.z : m.hip.cz;
+          const y = fp ? Math.max(0.02, fp.y - 0.04) : 0.025;
 
-          const upper = new THREE.Mesh(
-            new THREE.CapsuleGeometry(0.052, isBoot ? 0.18 : 0.05, 8, 14),
-            mat
-          );
-          upper.position.set(x, isBoot ? 0.14 : 0.06, 0.02);
-          layer.add(upper);
+          const sole = new THREE.Mesh(new THREE.BoxGeometry(0.10 * ease, isBoot ? 0.045 : 0.032, 0.22), accentMat);
+          sole.position.set(x, y + dy, z + 0.04);
+          fg.add(sole);
+
+          const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.05 * ease, isBoot ? 0.17 : 0.05, 8, 14), mat);
+          upper.position.set(x, y + (isBoot ? 0.12 : 0.05) + dy, z + 0.02);
+          fg.add(upper);
+          this.attachToBoneOrRoot(fg, footBone);
         });
       }
 
       if (cat === 'piercings') {
-        // Subtle gleaming jewelry rings & studs around nose/ears
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.003, 8, 16), accentMat);
-        ring.position.set(0, m.headY - 0.03, 0.115);
-        layer.add(ring);
-        [-0.105, 0.105].forEach((x) => {
-          const ear = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 10), accentMat);
-          ear.position.set(x, m.headY - 0.02, 0.01);
-          layer.add(ear);
+        const pg = new THREE.Group();
+        const hp = this.getBoneWorldPos(this.bones.head);
+        const hx = hp ? hp.x : 0;
+        const hy = hp ? hp.y + 0.05 : m.headY;
+        const hz = hp ? hp.z : 0;
+
+        const septum = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.003, 8, 16), accentMat);
+        septum.position.set(hx, hy - 0.03 + dy, hz + m.headRadius * 1.02);
+        pg.add(septum);
+        [-m.headRadius * 0.96, m.headRadius * 0.96].forEach((ox) => {
+          const stud = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 10), accentMat);
+          stud.position.set(hx + ox, hy - 0.02 + dy, hz);
+          pg.add(stud);
         });
+        this.attachToBoneOrRoot(pg, this.bones.head);
       }
 
       if (cat === 'purses') {
-        const bag = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.19, 0.085), mat);
-        bag.position.set(m.hipRadiusX + 0.14, m.hipY - 0.02, 0.04);
+        const bg = new THREE.Group();
+        const bx = m.hip.cx + m.hip.rx * 1.42 + 0.05;
+        const by = m.hipY - 0.03 + dy;
+        const bag = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 0.08), mat);
+        bag.position.set(bx, by, m.hip.cz + 0.03);
         bag.castShadow = true;
-        layer.add(bag);
+        bg.add(bag);
 
-        const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.02), accentMat);
-        clasp.position.set(m.hipRadiusX + 0.14, m.hipY + 0.02, 0.09);
-        layer.add(clasp);
+        const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.028, 0.02), accentMat);
+        clasp.position.set(bx, by + 0.02, m.hip.cz + 0.075);
+        bg.add(clasp);
 
-        const strap = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.012, 8, 28, Math.PI), accentMat);
-        strap.position.set(m.hipRadiusX + 0.09, m.hipY + 0.22, 0.02);
+        const strap = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.011, 8, 28, Math.PI), accentMat);
+        strap.position.set(bx - 0.04, by + 0.19, m.hip.cz + 0.02);
         strap.rotation.z = -0.35;
-        layer.add(strap);
+        bg.add(strap);
+        this.attachToBoneOrRoot(bg, this.bones.hips);
       }
-
-      this.wardrobeGroup.add(layer);
     };
 
     (Object.keys(equipped) as ClothingCategory[]).forEach((cat) => {
@@ -524,7 +816,6 @@ export class CharacterRig {
       }
       this.mixer.update(delta);
     } else {
-      // Smooth procedural walk bob if FBX had no baked animation clip
       if (isMoving) {
         this.fallbackWalkPhase += delta * 8.5;
         this.modelGroup.position.y = Math.abs(Math.sin(this.fallbackWalkPhase)) * 0.04;
@@ -539,9 +830,12 @@ export class CharacterRig {
   }
 
   private clearModel() {
+    this.clearWardrobe();
     this.mixer = null;
     this.idleAction = null;
     this.walkAction = null;
+    this.primaryObj = null;
+    this.bones = {};
     while (this.modelGroup.children.length > 0) {
       this.modelGroup.remove(this.modelGroup.children[0]);
     }

@@ -249,16 +249,25 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ initialConfig, onEnter
             </div>
           </div>
 
-          <div className="setup-grid-3" style={{ marginTop: 10 }}>
-            {['Texture PNG 1 (Diffuse)', 'Texture PNG 2 (Normal)', 'Texture PNG 3 (Roughness)'].map((label, idx) => (
+          <div className="setup-grid-2" style={{ marginTop: 10 }}>
+            {[
+              'BaseColor / Diffuse (PNG/JPG)',
+              'Normal Map (PNG/JPG)',
+              'Metallic Map (PNG/JPG)',
+              'Roughness Map (PNG/JPG)',
+            ].map((label, idx) => (
               <div key={label} className={`setup-card ${config.character.textureFiles[idx] ? 'ready' : ''}`}>
                 <div className="setup-card-top">
                   <span className="setup-card-title">{label}</span>
                   <span className="setup-badge">{config.character.textureFiles[idx] ? 'Set' : 'Optional'}</span>
                 </div>
                 <label className="file-btn">
-                  <ImageIcon size={13} /> {config.character.textureFiles[idx]?.name ?? 'Attach PNG'}
-                  <input type="file" accept=".png,image/png" onChange={(e) => handleCharTex(idx, e.target.files?.[0] ?? null)} />
+                  <ImageIcon size={13} /> {config.character.textureFiles[idx]?.name ?? 'Attach PNG / JPG / WebP'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                    onChange={(e) => handleCharTex(idx, e.target.files?.[0] ?? null)}
+                  />
                 </label>
               </div>
             ))}

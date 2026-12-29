@@ -31,6 +31,7 @@ export interface CharacterUpload {
   idleFbxUrl: string | null;
   walkFbxFile: File | null;
   walkFbxUrl: string | null;
+  /** 4 optional texture maps (PNG/JPEG/WebP): [0]=BaseColor, [1]=Normal, [2]=Metallic, [3]=Roughness */
   textureFiles: (File | null)[];
   textureUrls: (string | null)[];
 }
@@ -112,6 +113,13 @@ export interface StoreDefinition {
     hat?: boolean;
     apron?: boolean;
   };
+}
+
+export interface FitTuning {
+  /** Radial garment padding multiplier (0.90 = tighter, 1.25 = looser) */
+  ease: number;
+  /** Vertical offset in meters for fine-tuning custom imported meshes */
+  offsetY: number;
 }
 
 export type InteractionTarget =

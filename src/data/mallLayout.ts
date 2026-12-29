@@ -1,13 +1,19 @@
 import type { StoreDefinition } from '../types';
 
 /**
- * Full architectural layout of Starlight Plaza (2008 Edition)
- * Coordinates: X = East(+) / West(-), Z = South(+) / North(-), Y = Up(+)
- * Atrium Center: (0, 0, 0)
- * Total mall footprint: ~160m x 160m with walk-in interiors for every wing!
+ * MASSIVE Starlight Plaza (2008 Edition) Architectural Layout
+ * Footprint: ~224m East-West (X: -112 to +112) × ~252m North-South (Z: -148 to +104)
+ *
+ * Central Grand Atrium:     X [-32, +32], Z [-28, +32] (Barrel-vault skylight + 2nd floor balconies + escalators + elevator)
+ * North Concourse:          X [-16, +16], Z [-56, -28] (Flanked by empty glass retail bays)
+ * Food Court Pavilion:      X [-56, +56], Z [-98, -56] (Taco Bell, McDonald's, Arby's, Subway + 4 Lease bays)
+ * Starlight Cineplex Hall:  X [-66, +66], Z [-146, -100] (4 full 10-screen multiplexes)
+ * West Arcade Wing:         X [-112, -64], Z [-36, +46] (GameGuy's GBA & GameGold DS)
+ * East Gallery Wing:        X [+64, +112], Z [-36, +46] (Gallari X & Gallari)
+ * South Fashion Wing:       X [-64, +64], Z [+64, +104] (Raven & Thorn & Harbor & Coast)
  */
 export const MALL_STORES: StoreDefinition[] = [
-  // ── NORTH WING: 4 MULTIPLEX THEATERS (Each with real 10-room hallway layout) ──
+  // ── NORTH CINEPLEX ANCHOR: 4 MASSIVE 10-SCREEN MULTIPLEXES ──
   {
     id: 'theater_3x',
     name: 'Theater 3X',
@@ -15,8 +21,8 @@ export const MALL_STORES: StoreDefinition[] = [
     kind: 'theater',
     mediaKey: 'theater3X',
     wing: 'north',
-    position: [-38, 0, -56],
-    size: [22, 9, 26],
+    position: [-46.5, 0, -130],
+    size: [28, 10.5, 32],
     rotationY: 0,
     brandPrimary: '#240b2c',
     brandSecondary: '#e11d48',
@@ -30,8 +36,8 @@ export const MALL_STORES: StoreDefinition[] = [
     kind: 'theater',
     mediaKey: 'otakuBox',
     wing: 'north',
-    position: [-12.5, 0, -56],
-    size: [22, 9, 26],
+    position: [-15.5, 0, -130],
+    size: [28, 10.5, 32],
     rotationY: 0,
     brandPrimary: '#132043',
     brandSecondary: '#f97316',
@@ -45,8 +51,8 @@ export const MALL_STORES: StoreDefinition[] = [
     kind: 'theater',
     mediaKey: 'theaterPrime',
     wing: 'north',
-    position: [12.5, 0, -56],
-    size: [22, 9, 26],
+    position: [15.5, 0, -130],
+    size: [28, 10.5, 32],
     rotationY: 0,
     brandPrimary: '#0c1d36',
     brandSecondary: '#eab308',
@@ -60,8 +66,8 @@ export const MALL_STORES: StoreDefinition[] = [
     kind: 'theater',
     mediaKey: 'showShrine',
     wing: 'north',
-    position: [38, 0, -56],
-    size: [22, 9, 26],
+    position: [46.5, 0, -130],
+    size: [28, 10.5, 32],
     rotationY: 0,
     brandPrimary: '#142d2f',
     brandSecondary: '#14b8a6',
@@ -69,7 +75,7 @@ export const MALL_STORES: StoreDefinition[] = [
     clerkUniform: { shirt: '#0f766e', pants: '#1f2937', accent: '#f8fafc', hair: '#4a3525', skin: '#e8c2a6' },
   },
 
-  // ── EAST WING: HUGE SINGLE-ROOM GALLERIES ──
+  // ── EAST GALLERY PAVILION: HUGE MUSEUM-GRADE SINGLE ROOMS ──
   {
     id: 'gallari_x',
     name: 'Gallari X',
@@ -77,8 +83,8 @@ export const MALL_STORES: StoreDefinition[] = [
     kind: 'gallery',
     mediaKey: 'gallariX',
     wing: 'east',
-    position: [56, 0, -16],
-    size: [28, 10, 28],
+    position: [92, 0, -17],
+    size: [36, 11.5, 36],
     rotationY: -Math.PI / 2,
     brandPrimary: '#1f1a24',
     brandSecondary: '#d946ef',
@@ -92,8 +98,8 @@ export const MALL_STORES: StoreDefinition[] = [
     kind: 'gallery',
     mediaKey: 'gallari',
     wing: 'east',
-    position: [56, 0, 18],
-    size: [28, 10, 28],
+    position: [92, 0, 27],
+    size: [36, 11.5, 36],
     rotationY: -Math.PI / 2,
     brandPrimary: '#292524',
     brandSecondary: '#d4af37',
@@ -101,7 +107,7 @@ export const MALL_STORES: StoreDefinition[] = [
     clerkUniform: { shirt: '#f5f5f4', pants: '#292524', accent: '#b45309', hair: '#3d2817', skin: '#d8ad8d' },
   },
 
-  // ── WEST WING: MASSIVE ARCADE HALLS ──
+  // ── WEST ARCADE DISTRICT: MASSIVE RETRO ARCADE HALLS ──
   {
     id: 'gameguys',
     name: "GameGuy's",
@@ -109,8 +115,8 @@ export const MALL_STORES: StoreDefinition[] = [
     kind: 'arcade',
     mediaKey: 'gameGuys',
     wing: 'west',
-    position: [-56, 0, -16],
-    size: [28, 8.5, 28],
+    position: [-92, 0, -17],
+    size: [36, 10, 36],
     rotationY: Math.PI / 2,
     brandPrimary: '#1e1b4b',
     brandSecondary: '#38bdf8',
@@ -124,8 +130,8 @@ export const MALL_STORES: StoreDefinition[] = [
     kind: 'arcade',
     mediaKey: 'gameGold',
     wing: 'west',
-    position: [-56, 0, 18],
-    size: [28, 8.5, 28],
+    position: [-92, 0, 27],
+    size: [36, 10, 36],
     rotationY: Math.PI / 2,
     brandPrimary: '#27272a',
     brandSecondary: '#fbbf24',
@@ -133,15 +139,15 @@ export const MALL_STORES: StoreDefinition[] = [
     clerkUniform: { shirt: '#d97706', pants: '#18181b', accent: '#ffffff', hair: '#1e1b18', skin: '#cb997e', hat: true },
   },
 
-  // ── SOUTH WING: TWO FLAGSHIP CLOTHING STORES ──
+  // ── SOUTH FASHION WING: TWO MASSIVE FLAGSHIP STORES ──
   {
     id: 'raven_thorn',
     name: 'Raven & Thorn',
     subtitle: 'Alt / Goth Apparel • 230 Pieces',
     kind: 'clothing',
     wing: 'south',
-    position: [-26, 0, 52],
-    size: [26, 8.5, 20],
+    position: [-32, 0, 86],
+    size: [34, 10, 28],
     rotationY: Math.PI,
     brandPrimary: '#0e0d10',
     brandSecondary: '#991b1b',
@@ -154,8 +160,8 @@ export const MALL_STORES: StoreDefinition[] = [
     subtitle: '2008 Mall Prep • 230 Pieces',
     kind: 'clothing',
     wing: 'south',
-    position: [26, 0, 52],
-    size: [26, 8.5, 20],
+    position: [32, 0, 86],
+    size: [34, 10, 28],
     rotationY: Math.PI,
     brandPrimary: '#1b365d',
     brandSecondary: '#f8fafc',
@@ -163,15 +169,15 @@ export const MALL_STORES: StoreDefinition[] = [
     clerkUniform: { shirt: '#1d4ed8', pants: '#c2a882', accent: '#f8fafc', hair: '#5a3a22', skin: '#e6bfa0' },
   },
 
-  // ── FOOD COURT (East-South & West-South Bays with huge expansion room) ──
+  // ── FOOD COURT ROTUNDA (West & East flanks leave wide center promenade to Cineplex!) ──
   {
     id: 'taco_bell',
     name: 'Taco Bell',
     subtitle: '2008 Menu • Tacos & Baja Blast',
     kind: 'food',
     wing: 'foodcourt',
-    position: [-21, 0, -24],
-    size: [10, 5.8, 7],
+    position: [-29, 0, -90],
+    size: [11.5, 6.4, 8],
     rotationY: 0,
     brandPrimary: '#4c1d95',
     brandSecondary: '#facc15',
@@ -184,8 +190,8 @@ export const MALL_STORES: StoreDefinition[] = [
     subtitle: '2008 Dollar Menu • Burgers & Fries',
     kind: 'food',
     wing: 'foodcourt',
-    position: [-7, 0, -24],
-    size: [10, 5.8, 7],
+    position: [-16, 0, -90],
+    size: [11.5, 6.4, 8],
     rotationY: 0,
     brandPrimary: '#b91c1c',
     brandSecondary: '#facc15',
@@ -198,8 +204,8 @@ export const MALL_STORES: StoreDefinition[] = [
     subtitle: '2008 Roast Beef & Curly Fries',
     kind: 'food',
     wing: 'foodcourt',
-    position: [7, 0, -24],
-    size: [10, 5.8, 7],
+    position: [16, 0, -90],
+    size: [11.5, 6.4, 8],
     rotationY: 0,
     brandPrimary: '#991b1b',
     brandSecondary: '#f8fafc',
@@ -212,8 +218,8 @@ export const MALL_STORES: StoreDefinition[] = [
     subtitle: '2008 $5 Footlongs!',
     kind: 'food',
     wing: 'foodcourt',
-    position: [21, 0, -24],
-    size: [10, 5.8, 7],
+    position: [29, 0, -90],
+    size: [11.5, 6.4, 8],
     rotationY: 0,
     brandPrimary: '#15803d',
     brandSecondary: '#facc15',
@@ -221,38 +227,64 @@ export const MALL_STORES: StoreDefinition[] = [
     clerkUniform: { shirt: '#166534', pants: '#111827', accent: '#facc15', hair: '#4a3525', skin: '#c69372', hat: true, apron: true },
   },
 
-  // ── EMPTY EXPANSION BAYS (Room for future food court tenants) ──
+  // ── FOOD COURT EXPANSION BAYS (Wide room for future tenants) ──
   {
-    id: 'lease_1',
-    name: 'Future Tenant A',
+    id: 'lease_fc_w1',
+    name: 'Future Tenant W1',
     subtitle: 'Space Available • Food Court',
     kind: 'lease',
     wing: 'foodcourt',
-    position: [-33, 0, -24],
-    size: [9, 5.8, 7],
+    position: [-43, 0, -90],
+    size: [11.5, 6.4, 8],
     rotationY: 0,
     brandPrimary: '#334155',
-    brandSecondary: '#94a3b8',
+    brandSecondary: '#64748b',
     accentColor: '#cbd5e1',
   },
   {
-    id: 'lease_2',
-    name: 'Future Tenant B',
+    id: 'lease_fc_e1',
+    name: 'Future Tenant E1',
     subtitle: 'Space Available • Food Court',
     kind: 'lease',
     wing: 'foodcourt',
-    position: [33, 0, -24],
-    size: [9, 5.8, 7],
+    position: [43, 0, -90],
+    size: [11.5, 6.4, 8],
     rotationY: 0,
     brandPrimary: '#334155',
-    brandSecondary: '#94a3b8',
+    brandSecondary: '#64748b',
+    accentColor: '#cbd5e1',
+  },
+  {
+    id: 'lease_fc_w2',
+    name: 'Future Tenant W2',
+    subtitle: 'Space Available • Food Court',
+    kind: 'lease',
+    wing: 'foodcourt',
+    position: [-54, 0, -74],
+    size: [11, 6.4, 8],
+    rotationY: Math.PI / 2,
+    brandPrimary: '#334155',
+    brandSecondary: '#64748b',
+    accentColor: '#cbd5e1',
+  },
+  {
+    id: 'lease_fc_e2',
+    name: 'Future Tenant E2',
+    subtitle: 'Space Available • Food Court',
+    kind: 'lease',
+    wing: 'foodcourt',
+    position: [54, 0, -74],
+    size: [11, 6.4, 8],
+    rotationY: -Math.PI / 2,
+    brandPrimary: '#334155',
+    brandSecondary: '#64748b',
     accentColor: '#cbd5e1',
   },
 ];
 
 export const MALL_BOUNDS = {
-  minX: -68,
-  maxX: 68,
-  minZ: -68,
-  maxZ: 60,
+  minX: -108,
+  maxX: 108,
+  minZ: -144,
+  maxZ: 98,
 };

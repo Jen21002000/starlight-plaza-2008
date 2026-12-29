@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MALL_BOUNDS } from '../data/mallLayout';
-import type { ClothingCategory, ClothingItem, InteractionTarget, MallConfig } from '../types';
+import type { ClothingCategory, ClothingItem, FitTuning, InteractionTarget, MallConfig } from '../types';
 import { CharacterRig } from './characterSystem';
 import type { AnimatedClerk } from './clerkBuilder';
 import { buildStarlightMall, type InteractableZone } from './mallBuilder';
@@ -21,11 +21,13 @@ export class MallEngine {
   private clerks: AnimatedClerk[] = [];
   private interactables: InteractableZone[] = [];
   private fountainWater?: THREE.Mesh;
+  private fountainJet?: THREE.Mesh;
+  private elevatorCab?: THREE.Group;
   private callbacks: EngineCallbacks;
 
   private keys = new Set<string>();
-  private yaw = 0; // looking North (-Z) by default
-  private pitch = 0.22;
+  private yaw = 0; // looking North (-Z) down the grand atrium & concourse
+  private pitch = 0.16;
   private isDragging = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
@@ -33,7 +35,7 @@ export class MallEngine {
   private clock = new THREE.Clock();
   private rafId = 0;
   private currentInteract: InteractionTarget | null = null;
-  private lastZone = 'Central Atrium';
+  private lastZone = 'Grand Atrium Court';
   private pausedInput = false;
 
   constructor(container: HTMLElement, config: MallConfig, callbacks: EngineCallbacks = {}) {
@@ -46,48 +48,54 @@ export class MallEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.18;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#dbeafe');
-    this.scene.fog = new THREE.FogExp2('#e8e4da', 0.0028);
+    this.scene.background = new THREE.Color('#c7e2ff');
+    this.scene.fog = new THREE.FogExp2('#e4e0d8', 0.0022);
 
-    this.camera = new THREE.PerspectiveCamera(62, container.clientWidth / Math.max(1, container.clientHeight), 0.1, 260);
+    this.camera = new THREE.PerspectiveCamera(64, container.clientWidth / Math.max(1, container.clientHeight), 0.1, 360);
 
-    // ── HALO 3-ERA LIGHTING: Warm sunlit skylight + soft cool hemisphere fill ──
-    const hemi = new THREE.HemisphereLight('#f0f9ff', '#c2b39c', 1.2);
+    // Sunlit 2008 atrium hemisphere + directional skylight sun
+    const hemi = new THREE.HemisphereLight('#f0f9ff', '#bfb098', 1.25);
     this.scene.add(hemi);
 
     const sun = new THREE.DirectionalLight('#fff6e0', 1.75);
-    sun.position.set(18, 42, 22);
+    sun.position.set(24, 58, 30);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
     sun.shadow.mapSize.height = 2048;
     sun.shadow.camera.near = 5;
-    sun.shadow.camera.far = 140;
-    const d = 58;
+    sun.shadow.camera.far = 220;
+    const d = 105;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0006;
+    sun.shadow.bias = -0.0005;
     this.scene.add(sun);
 
-    const atriumFill = new THREE.PointLight('#fffbeb', 2.0, 65, 1.1);
-    atriumFill.position.set(0, 12, 14);
+    const atriumFill = new THREE.PointLight('#fffbeb', 2.4, 95, 1.0);
+    atriumFill.position.set(0, 15, 6);
     this.scene.add(atriumFill);
 
-    // Build entire mall
+    const fcFill = new THREE.PointLight('#fff7ed', 2.4, 80, 1.0);
+    fcFill.position.set(0, 13, -76);
+    this.scene.add(fcFill);
+
+    // Build massive 2-story Starlight Plaza
     const textures = loadMallTextures(this.renderer);
     const built = buildStarlightMall(textures, config, this.renderer.capabilities.getMaxAnisotropy());
     this.scene.add(built.group);
     this.clerks = built.clerks;
     this.interactables = built.interactables;
     this.fountainWater = built.fountainWater;
+    this.fountainJet = built.fountainJet;
+    this.elevatorCab = built.elevatorCab;
 
-    // Place character at atrium entrance facing North toward food court & theaters
-    this.character.root.position.set(0, 0, 24);
+    // Spawn at South Grand Atrium looking straight North across fountain, kiosks, food court & cineplex!
+    this.character.root.position.set(0, 0, 29);
     this.scene.add(this.character.root);
     this.character.load(config.character);
 
@@ -97,6 +105,10 @@ export class MallEngine {
 
   public applyOutfit(equipped: Partial<Record<ClothingCategory, ClothingItem>>) {
     this.character.applyOutfit(equipped);
+  }
+
+  public setFitTuning(tuning: FitTuning) {
+    this.character.setFitTuning(tuning);
   }
 
   public setFirstPerson(fp: boolean) {
@@ -168,12 +180,16 @@ export class MallEngine {
   };
 
   private getZoneName(x: number, z: number): string {
-    if (z < -38) return 'Theater Row (North Wing)';
-    if (x > 40) return 'Gallery Pavilion (East Wing)';
-    if (x < -40) return 'Arcade District (West Wing)';
-    if (z > 36) return 'Fashion Wing (South)';
-    if (z < -6 && Math.abs(x) < 38) return '2008 Food Court';
-    return 'Starlight Central Atrium';
+    if (z < -100) return 'Starlight Cineplex (40 Screens)';
+    if (z < -56) return 'Food Court Rotunda';
+    if (z < -28) return 'North Concourse';
+    if (x > 64) return 'Gallery Pavilion (East Wing)';
+    if (x > 34) return 'East Concourse';
+    if (x < -64) return 'Arcade District (West Wing)';
+    if (x < -34) return 'West Concourse';
+    if (z > 64) return 'Fashion Flagships (South Wing)';
+    if (z > 32) return 'South Concourse';
+    return 'Grand Atrium Court';
   }
 
   private animate = () => {
@@ -181,7 +197,6 @@ export class MallEngine {
     const delta = Math.min(0.05, this.clock.getDelta());
     const elapsed = this.clock.elapsedTime;
 
-    // Movement vector relative to camera yaw
     const forward = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     const move = new THREE.Vector3();
@@ -198,18 +213,25 @@ export class MallEngine {
     const isMoving = move.lengthSq() > 0.001;
     if (isMoving) {
       move.normalize();
-      const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 14.5 : 8.5;
+      const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 19.5 : 10.5;
       this.character.root.position.x = Math.max(MALL_BOUNDS.minX, Math.min(MALL_BOUNDS.maxX, this.character.root.position.x + move.x * speed * delta));
       this.character.root.position.z = Math.max(MALL_BOUNDS.minZ, Math.min(MALL_BOUNDS.maxZ, this.character.root.position.z + move.z * speed * delta));
-      const targetAngle = Math.atan2(move.x, move.z);
-      this.character.root.rotation.y = targetAngle;
+      this.character.root.rotation.y = Math.atan2(move.x, move.z);
     }
 
     this.character.update(delta, isMoving);
 
-    // Subtle fountain ripple shimmer
+    // Subtle fountain ripple shimmer & jet pulse
     if (this.fountainWater) {
-      this.fountainWater.position.y = 0.68 + Math.sin(elapsed * 2.4) * 0.025;
+      this.fountainWater.position.y = 0.72 + Math.sin(elapsed * 2.5) * 0.025;
+    }
+    if (this.fountainJet) {
+      const s = 1 + Math.sin(elapsed * 5.2) * 0.08;
+      this.fountainJet.scale.set(1, s, 1);
+    }
+    // Smoothly glide panoramic glass elevator between Floor 1 & Floor 2
+    if (this.elevatorCab) {
+      this.elevatorCab.position.y = 4.9 + Math.sin(elapsed * 0.35) * 3.2;
     }
 
     // Animate procedural clerks (idle breathing + gentle look toward player)

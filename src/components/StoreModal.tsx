@@ -6,7 +6,7 @@ import {
   CLOTHING_STORE_META,
   FOOD_MENUS,
 } from '../data/catalog';
-import type { ClothingCategory, ClothingItem, ClothingStoreId, FoodItem, FoodStoreId } from '../types';
+import type { ClothingCategory, ClothingItem, ClothingStoreId, FitTuning, FoodItem, FoodStoreId } from '../types';
 
 interface StoreModalProps {
   mode: 'clothing' | 'food';
@@ -15,6 +15,8 @@ interface StoreModalProps {
   balance: number;
   ownedIds: Set<string>;
   equipped: Partial<Record<ClothingCategory, ClothingItem>>;
+  fitTuning?: FitTuning;
+  onFitTuningChange?: (tuning: FitTuning) => void;
   onBuyClothing: (item: ClothingItem) => void;
   onToggleEquip: (item: ClothingItem) => void;
   onBuyFood: (item: FoodItem, storeName: string) => void;
@@ -30,6 +32,8 @@ export const StoreModal: React.FC<StoreModalProps> = ({
   balance,
   ownedIds,
   equipped,
+  fitTuning = { ease: 1.04, offsetY: 0 },
+  onFitTuningChange,
   onBuyClothing,
   onToggleEquip,
   onBuyFood,
@@ -142,6 +146,34 @@ export const StoreModal: React.FC<StoreModalProps> = ({
             );
           })}
         </div>
+
+        {onFitTuningChange && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 18, padding: '8px 20px', background: 'rgba(255,255,255,0.03)', borderBottom: '1px solid rgba(255,255,255,0.08)', fontSize: 12, flexWrap: 'wrap' }}>
+            <span style={{ color: '#f5b82e', fontWeight: 700 }}>3D Fit Tuning:</span>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: '#cbd5e1' }}>
+              Tight / Loose ({Math.round(fitTuning.ease * 100)}%)
+              <input
+                type="range"
+                min={0.9}
+                max={1.25}
+                step={0.01}
+                value={fitTuning.ease}
+                onChange={(e) => onFitTuningChange({ ...fitTuning, ease: parseFloat(e.target.value) })}
+              />
+            </label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: '#cbd5e1' }}>
+              Height Offset ({(fitTuning.offsetY * 100).toFixed(0)}cm)
+              <input
+                type="range"
+                min={-0.12}
+                max={0.12}
+                step={0.01}
+                value={fitTuning.offsetY}
+                onChange={(e) => onFitTuningChange({ ...fitTuning, offsetY: parseFloat(e.target.value) })}
+              />
+            </label>
+          </div>
+        )}
 
         <div className="modal-body">
           {toast && (

@@ -10,6 +10,7 @@ import { MALL_STORES } from './data/mallLayout';
 import type {
   ClothingCategory,
   ClothingItem,
+  FitTuning,
   FoodItem,
   InteractionTarget,
   MallConfig,
@@ -26,8 +27,8 @@ const EMPTY_CONFIG: MallConfig = {
     idleFbxUrl: null,
     walkFbxFile: null,
     walkFbxUrl: null,
-    textureFiles: [null, null, null],
-    textureUrls: [null, null, null],
+    textureFiles: [null, null, null, null],
+    textureUrls: [null, null, null, null],
   },
   paths: {
     music: '',
@@ -73,6 +74,7 @@ export function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [ownedIds, setOwnedIds] = useState<Set<string>>(new Set());
   const [equipped, setEquipped] = useState<Partial<Record<ClothingCategory, ClothingItem>>>({});
+  const [fitTuning, setFitTuning] = useState<FitTuning>({ ease: 1.04, offsetY: 0 });
   const [radioState, setRadioState] = useState({ track: 'No MP3s loaded', index: 0, total: 0, playing: false });
 
   // Initialize Mall Radio Engine once
@@ -111,6 +113,11 @@ export function App() {
   useEffect(() => {
     engineRef.current?.applyOutfit(equipped);
   }, [equipped]);
+
+  // Sync live Fit Tuning sliders onto the 3D character
+  useEffect(() => {
+    engineRef.current?.setFitTuning(fitTuning);
+  }, [fitTuning]);
 
   // Pause WASD movement when modal/phone is open
   useEffect(() => {
@@ -317,6 +324,8 @@ export function App() {
           balance={balance}
           ownedIds={ownedIds}
           equipped={equipped}
+          fitTuning={fitTuning}
+          onFitTuningChange={setFitTuning}
           onBuyClothing={handleBuyClothing}
           onToggleEquip={handleToggleEquip}
           onBuyFood={handleBuyFood}
