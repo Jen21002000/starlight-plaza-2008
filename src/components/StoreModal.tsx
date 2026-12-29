@@ -32,7 +32,7 @@ export const StoreModal: React.FC<StoreModalProps> = ({
   balance,
   ownedIds,
   equipped,
-  fitTuning = { ease: 1.04, offsetY: 0 },
+  fitTuning = { ease: 1.05, offsetY: 0, verticalScale: 1.0 },
   onFitTuningChange,
   onBuyClothing,
   onToggleEquip,
@@ -148,30 +148,48 @@ export const StoreModal: React.FC<StoreModalProps> = ({
         </div>
 
         {onFitTuningChange && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 18, padding: '8px 20px', background: 'rgba(255,255,255,0.03)', borderBottom: '1px solid rgba(255,255,255,0.08)', fontSize: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '8px 20px', background: 'rgba(255,255,255,0.03)', borderBottom: '1px solid rgba(255,255,255,0.08)', fontSize: 12, flexWrap: 'wrap' }}>
             <span style={{ color: '#f5b82e', fontWeight: 700 }}>3D Fit Tuning:</span>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: '#cbd5e1' }}>
-              Tight / Loose ({Math.round(fitTuning.ease * 100)}%)
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#cbd5e1' }}>
+              Tight/Loose ({Math.round(fitTuning.ease * 100)}%)
               <input
                 type="range"
-                min={0.9}
-                max={1.25}
+                min={0.85}
+                max={1.35}
                 step={0.01}
                 value={fitTuning.ease}
                 onChange={(e) => onFitTuningChange({ ...fitTuning, ease: parseFloat(e.target.value) })}
               />
             </label>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: '#cbd5e1' }}>
-              Height Offset ({(fitTuning.offsetY * 100).toFixed(0)}cm)
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#cbd5e1' }}>
+              Height ({(fitTuning.offsetY * 100).toFixed(0)}cm)
               <input
                 type="range"
-                min={-0.12}
-                max={0.12}
+                min={-0.4}
+                max={0.8}
                 step={0.01}
                 value={fitTuning.offsetY}
                 onChange={(e) => onFitTuningChange({ ...fitTuning, offsetY: parseFloat(e.target.value) })}
               />
             </label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#cbd5e1' }}>
+              V-Scale ({fitTuning.verticalScale.toFixed(2)}×)
+              <input
+                type="range"
+                min={0.7}
+                max={1.35}
+                step={0.01}
+                value={fitTuning.verticalScale}
+                onChange={(e) => onFitTuningChange({ ...fitTuning, verticalScale: parseFloat(e.target.value) })}
+              />
+            </label>
+            <button
+              className="btn-secondary"
+              style={{ padding: '4px 10px', fontSize: 11 }}
+              onClick={() => onFitTuningChange({ ease: 1.05, offsetY: 0, verticalScale: 1.0 })}
+            >
+              Reset Fit
+            </button>
           </div>
         )}
 

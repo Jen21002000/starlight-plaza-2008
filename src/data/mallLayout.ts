@@ -76,11 +76,11 @@ export const MALL_STORES: StoreDefinition[] = [
     clerkUniform: { shirt: '#0f766e', pants: '#1f2937', accent: '#f8fafc', hair: '#4a3525', skin: '#e8c2a6' },
   },
 
-  // ── EAST WING: HUGE 56m × 56m 2-STORY ART MUSEUMS ──
+  // ── EAST WING: HUGE 56m × 56m 5-STORY ART MUSEUMS ──
   {
     id: 'gallari_x',
     name: 'Gallari X',
-    subtitle: '2-Story Grand Museum • X Pics',
+    subtitle: '5-Story Private Museum • X Pics',
     kind: 'gallery',
     mediaKey: 'gallariX',
     wing: 'east',
@@ -95,7 +95,7 @@ export const MALL_STORES: StoreDefinition[] = [
   {
     id: 'gallari',
     name: 'Gallari',
-    subtitle: '2-Story Fine Art Pavilion',
+    subtitle: '5-Story Fine Art Pavilion',
     kind: 'gallery',
     mediaKey: 'gallari',
     wing: 'east',

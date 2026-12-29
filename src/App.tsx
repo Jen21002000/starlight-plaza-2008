@@ -74,7 +74,7 @@ export function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [ownedIds, setOwnedIds] = useState<Set<string>>(new Set());
   const [equipped, setEquipped] = useState<Partial<Record<ClothingCategory, ClothingItem>>>({});
-  const [fitTuning, setFitTuning] = useState<FitTuning>({ ease: 1.04, offsetY: 0 });
+  const [fitTuning, setFitTuning] = useState<FitTuning>({ ease: 1.05, offsetY: 0, verticalScale: 1.0 });
   const [radioState, setRadioState] = useState({ track: 'No MP3s loaded', index: 0, total: 0, playing: false });
 
   // Initialize Mall Radio Engine once
@@ -129,7 +129,11 @@ export function App() {
     if (!inMall) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'KeyE' && interact && !activeModal) {
-        setActiveModal(interact);
+        if (interact.type === 'door') {
+          engineRef.current?.toggleDoor(interact.doorId);
+        } else {
+          setActiveModal(interact);
+        }
       } else if (e.code === 'Tab') {
         e.preventDefault();
         setPhoneOpen((o) => !o);
@@ -241,7 +245,13 @@ export function App() {
 
       {/* Interaction Prompt */}
       {interact && !activeModal && (
-        <button className="hud-prompt" onClick={() => setActiveModal(interact)}>
+        <button
+          className="hud-prompt"
+          onClick={() => {
+            if (interact.type === 'door') engineRef.current?.toggleDoor(interact.doorId);
+            else setActiveModal(interact);
+          }}
+        >
           <span className="key-cap">E</span> {interact.label}
         </button>
       )}

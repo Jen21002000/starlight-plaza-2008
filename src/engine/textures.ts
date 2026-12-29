@@ -290,6 +290,145 @@ export function createCabinetScreenTexture(title: string, system: 'gba' | 'nds',
   return tex;
 }
 
+export function createTheaterMarqueeTexture(roomNumber: number, label: string, accent: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 2048;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 2048, 512);
+  grad.addColorStop(0, '#0a0a10');
+  grad.addColorStop(0.5, '#181422');
+  grad.addColorStop(1, '#0a0a10');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 2048, 512);
+
+  // Outer glowing border
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 18;
+  ctx.strokeRect(18, 18, 2012, 476);
+
+  // Left numbered badge box
+  ctx.fillStyle = accent;
+  ctx.fillRect(48, 56, 360, 400);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#0a0a10';
+  ctx.font = 'bold 54px "Trebuchet MS", Arial, sans-serif';
+  ctx.fillText('THEATER', 228, 138);
+  ctx.font = 'bold 210px "Trebuchet MS", Arial, sans-serif';
+  ctx.fillText(`${roomNumber}`, 228, 310);
+
+  // Right ultra-crisp movie title (2-line wrap if long so text is always sharp and HUGE!)
+  const clean = label.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffffff';
+  const words = clean.split(/\s+/);
+  let line1 = '';
+  let line2 = '';
+  for (const w of words) {
+    if ((line1 + ' ' + w).trim().length <= 24) line1 = (line1 + ' ' + w).trim();
+    else line2 = (line2 + ' ' + w).trim();
+  }
+  if (line2.length > 26) line2 = line2.slice(0, 25) + '…';
+
+  if (line2) {
+    ctx.font = 'bold 92px "Trebuchet MS", "Segoe UI", Arial, sans-serif';
+    ctx.fillText(line1, 464, 178);
+    ctx.font = 'bold 80px "Trebuchet MS", "Segoe UI", Arial, sans-serif';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(line2, 464, 290);
+  } else {
+    ctx.font = 'bold 108px "Trebuchet MS", "Segoe UI", Arial, sans-serif';
+    ctx.fillText(line1, 464, 224);
+  }
+
+  ctx.font = '700 40px "Segoe UI", Arial, sans-serif';
+  ctx.fillStyle = accent;
+  ctx.fillText('NOW PLAYING  •  PRESS [E] FOR FULL SCREEN & AUDIO', 464, 404);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
+export function createPrivacyDoorTexture(storeName: string, accent: string, isOpen: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#0c0d12';
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // Subtle brushed tinted-glass diagonal sheen
+  const sheen = ctx.createLinearGradient(0, 0, 1024, 1024);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.06)');
+  sheen.addColorStop(0.45, 'rgba(255,255,255,0.01)');
+  sheen.addColorStop(0.55, 'rgba(255,255,255,0.05)');
+  sheen.addColorStop(1, 'rgba(0,0,0,0.2)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 22;
+  ctx.strokeRect(32, 32, 960, 960);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Badge
+  ctx.fillStyle = accent;
+  ctx.fillRect(280, 160, 464, 96);
+  ctx.fillStyle = '#09090b';
+  ctx.font = 'bold 46px "Trebuchet MS", Arial, sans-serif';
+  ctx.fillText('18+  •  PRIVATE ROOM', 512, 208);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 104px "Trebuchet MS", Arial, sans-serif';
+  ctx.fillText(storeName.toUpperCase(), 512, 420);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '600 42px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('MEMBERS & PERSONAL COLLECTION', 512, 520);
+
+  ctx.fillStyle = isOpen ? '#4ade80' : '#facc15';
+  ctx.font = 'bold 54px monospace';
+  ctx.fillText(isOpen ? '[E] CLOSE DOOR' : '[E] OPEN DOOR', 512, 700);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+export function createFloorPlaqueTexture(floorNum: number, accent: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#111827';
+  ctx.fillRect(0, 0, 512, 256);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 12;
+  ctx.strokeRect(10, 10, 492, 236);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = accent;
+  ctx.font = 'bold 118px "Trebuchet MS", sans-serif';
+  ctx.fillText(`${floorNum}F`, 256, 114);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 34px "Segoe UI", sans-serif';
+  ctx.fillText(`GALLERY LEVEL ${floorNum}`, 256, 198);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 export function createRoomDoorTexture(roomNumber: number, label: string, accent: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;

@@ -145,7 +145,7 @@ export class CharacterRig {
   private currentState: 'idle' | 'walk' = 'idle';
   private fallbackWalkPhase = 0;
   private isLoaded = false;
-  private fitTuning: FitTuning = { ease: 1.05, offsetY: 0 };
+  private fitTuning: FitTuning = { ease: 1.05, offsetY: 0, verticalScale: 1.0 };
   private lastEquipped: Partial<Record<ClothingCategory, ClothingItem>> = {};
   private height = 1.72;
 
@@ -237,47 +237,7 @@ export class CharacterRig {
       }
     });
 
-    // AUTO-DETECT SIDEWAYS EXPORT (Jen.obj has width on Z, depth on X, facing +X!)
-    primaryObj.updateMatrixWorld(true);
-    const rawBox = new THREE.Box3().setFromObject(primaryObj);
-    const rawSize = new THREE.Vector3();
-    rawBox.getSize(rawSize);
-    if (rawSize.z > rawSize.x * 1.15) {
-      primaryObj.rotation.y = -Math.PI / 2;
-      primaryObj.updateMatrixWorld(true);
-    }
-
-    // Normalize character to 1.72m tall grounded on Y=0 centered at modelGroup (0,0,0)
-    const orientBox = new THREE.Box3().setFromObject(primaryObj);
-    const size = new THREE.Vector3();
-    orientBox.getSize(size);
-    const scale = size.y > 0.001 ? 1.72 / size.y : 1;
-    primaryObj.scale.setScalar(scale);
-    primaryObj.updateMatrixWorld(true);
-
-    const scaledBox = new THREE.Box3().setFromObject(primaryObj);
-    const center = new THREE.Vector3();
-    scaledBox.getCenter(center);
-    primaryObj.position.x -= center.x;
-    primaryObj.position.z -= center.z;
-    primaryObj.position.y -= scaledBox.min.y;
-    primaryObj.updateMatrixWorld(true);
-
-    this.modelGroup.add(primaryObj);
-    this.height = 1.72;
-
-    // FIX: Update full root/modelGroup matrix hierarchy BEFORE caching vertices!
-    this.root.updateMatrixWorld(true);
-    this.cacheBodyVertices(primaryObj);
-
-    this.bones = {};
-    primaryObj.traverse((obj) => {
-      if ((obj as THREE.Bone).isBone) {
-        const slot = matchBoneName(obj.name);
-        if (slot && !this.bones[slot]) this.bones[slot] = obj as THREE.Bone;
-      }
-    });
-
+    // Set up AnimationMixer FIRST and advance one frame so SkinnedMesh bones reflect TRUE posed height!
     if (idleClip || walkClip) {
       this.mixer = new THREE.AnimationMixer(primaryObj);
       if (idleClip) {
@@ -289,10 +249,76 @@ export class CharacterRig {
         this.walkAction.setEffectiveWeight(0);
         this.walkAction.play();
       }
+      this.mixer.update(0.016);
     }
 
+    // Measure TRUE rendered posed box (supports SkinnedMesh bone weights!)
+    primaryObj.updateMatrixWorld(true);
+    const computePosedBox = (obj: THREE.Object3D): THREE.Box3 => {
+      const box = new THREE.Box3();
+      const v = new THREE.Vector3();
+      obj.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          const mesh = child as THREE.Mesh;
+          const pos = mesh.geometry?.attributes?.position;
+          if (!pos) return;
+          const step = Math.max(1, Math.floor(pos.count / 1200));
+          for (let i = 0; i < pos.count; i += step) {
+            if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+              (mesh as THREE.SkinnedMesh).getVertexPosition(i, v);
+            } else {
+              v.fromBufferAttribute(pos, i);
+            }
+            v.applyMatrix4(mesh.matrixWorld);
+            if (isFinite(v.x) && isFinite(v.y) && isFinite(v.z)) box.expandByPoint(v);
+          }
+        }
+      });
+      return box;
+    };
+
+    const rawBox = computePosedBox(primaryObj);
+    const rawSize = new THREE.Vector3();
+    rawBox.getSize(rawSize);
+    if (rawSize.z > rawSize.x * 1.15) {
+      primaryObj.rotation.y = -Math.PI / 2;
+      primaryObj.updateMatrixWorld(true);
+    }
+
+    // Normalize character so TRUE posed height is 1.72m grounded solidly on Y=0!
+    const orientBox = computePosedBox(primaryObj);
+    const size = new THREE.Vector3();
+    orientBox.getSize(size);
+    const scale = size.y > 0.001 ? 1.72 / size.y : 1;
+    primaryObj.scale.multiplyScalar(scale);
+    primaryObj.updateMatrixWorld(true);
+
+    const scaledBox = computePosedBox(primaryObj);
+    const center = new THREE.Vector3();
+    scaledBox.getCenter(center);
+    primaryObj.position.x -= center.x;
+    primaryObj.position.z -= center.z;
+    primaryObj.position.y -= scaledBox.min.y;
+    primaryObj.updateMatrixWorld(true);
+
+    this.modelGroup.add(primaryObj);
+    this.height = 1.72;
+
+    this.root.updateMatrixWorld(true);
+    this.cacheBodyVertices(primaryObj);
+
+    this.bones = {};
+    primaryObj.traverse((obj) => {
+      if ((obj as THREE.Bone).isBone) {
+        const slot = matchBoneName(obj.name);
+        if (slot && !this.bones[slot]) this.bones[slot] = obj as THREE.Bone;
+      }
+    });
+
     this.isLoaded = true;
-    console.info('[CharacterRig] Loaded character', {
+    console.info('[CharacterRig] Loaded posed character', {
+      rawHeight: rawSize.y.toFixed(3),
+      normalizedHeight: (scaledBox.max.y - scaledBox.min.y).toFixed(3),
       cachedVertices: this.cachedVerts.length,
       detectedBones: Object.keys(this.bones),
     });
@@ -300,8 +326,8 @@ export class CharacterRig {
   }
 
   /**
-   * FIX: Always transform vertices into `modelGroup`-local space (origin 0,0,0) so
-   * player world position (e.g. z=29 or z=-120) NEVER corrupts vertex coordinates!
+   * Transform ACTUAL posed SkinnedMesh vertices into `modelGroup`-local space around (0,0,0)
+   * using getVertexPosition() so clothing always matches the live rendered character!
    */
   private cacheBodyVertices(obj: THREE.Object3D) {
     this.cachedVerts = [];
@@ -318,8 +344,12 @@ export class CharacterRig {
         localToGroup.multiplyMatrices(invModelGroup, mesh.matrixWorld);
         const step = Math.max(1, Math.floor(pos.count / 16000));
         for (let i = 0; i < pos.count; i += step) {
-          v.fromBufferAttribute(pos, i).applyMatrix4(localToGroup);
-          // Only keep vertices inside sane human-normalized bounds around origin
+          if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+            (mesh as THREE.SkinnedMesh).getVertexPosition(i, v);
+          } else {
+            v.fromBufferAttribute(pos, i);
+          }
+          v.applyMatrix4(localToGroup);
           if (v.y >= -0.05 && v.y <= 1.85 && Math.abs(v.x) <= 1.0 && Math.abs(v.z) <= 1.0) {
             this.cachedVerts.push({ x: v.x, y: v.y, z: v.z });
           }
@@ -586,6 +616,7 @@ export class CharacterRig {
     this.clearWardrobe();
     if (!this.isLoaded) return;
 
+    this.wardrobeGroup.scale.set(1, this.fitTuning.verticalScale ?? 1, 1);
     const h = this.height;
     const dy = this.fitTuning.offsetY;
 

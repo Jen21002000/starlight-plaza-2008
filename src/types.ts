@@ -116,10 +116,12 @@ export interface StoreDefinition {
 }
 
 export interface FitTuning {
-  /** Radial garment padding multiplier (0.90 = tighter, 1.25 = looser) */
+  /** Radial garment padding multiplier (0.85 = tighter, 1.35 = looser) */
   ease: number;
   /** Vertical offset in meters for fine-tuning custom imported meshes */
   offsetY: number;
+  /** Vertical garment stretch/position multiplier (0.75..1.35) */
+  verticalScale: number;
 }
 
 export type InteractionTarget =
@@ -128,4 +130,5 @@ export type InteractionTarget =
   | { type: 'theater'; mediaKey: StoreMediaKey; storeName: string; label: string; roomIndex?: number }
   | { type: 'gallery'; mediaKey: StoreMediaKey; storeName: string; label: string }
   | { type: 'arcade'; mediaKey: StoreMediaKey; storeName: string; system: 'gba' | 'nds'; label: string; gameIndex?: number }
+  | { type: 'door'; doorId: string; storeName: string; isOpen: boolean; label: string }
   | { type: 'closed'; storeName: string; label: string };

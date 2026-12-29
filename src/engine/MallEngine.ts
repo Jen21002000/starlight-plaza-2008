@@ -3,8 +3,8 @@ import { MALL_BOUNDS } from '../data/mallLayout';
 import type { ClothingCategory, ClothingItem, FitTuning, InteractionTarget, MallConfig } from '../types';
 import { CharacterRig } from './characterSystem';
 import type { AnimatedClerk } from './clerkBuilder';
-import { buildStarlightMall, type FloorZone, type InteractableZone } from './mallBuilder';
-import { loadMallTextures } from './textures';
+import { buildStarlightMall, type FloorZone, type InteractableZone, type NpcShopper, type PrivacyDoor } from './mallBuilder';
+import { createPrivacyDoorTexture, loadMallTextures } from './textures';
 
 export interface EngineCallbacks {
   onInteractChange?: (target: InteractionTarget | null) => void;
@@ -19,6 +19,8 @@ export class MallEngine {
   private camera: THREE.PerspectiveCamera;
   private character = new CharacterRig();
   private clerks: AnimatedClerk[] = [];
+  private npcs: NpcShopper[] = [];
+  private privacyDoors: PrivacyDoor[] = [];
   private interactables: InteractableZone[] = [];
   private floorZones: FloorZone[] = [];
   private videosToDispose: HTMLVideoElement[] = [];
@@ -91,6 +93,8 @@ export class MallEngine {
     const built = buildStarlightMall(textures, config, this.renderer.capabilities.getMaxAnisotropy());
     this.scene.add(built.group);
     this.clerks = built.clerks;
+    this.npcs = built.npcs;
+    this.privacyDoors = built.privacyDoors;
     this.interactables = built.interactables;
     this.floorZones = built.floorZones;
     this.videosToDispose = built.videosToDispose;
@@ -105,6 +109,30 @@ export class MallEngine {
 
     this.bindEvents();
     this.animate();
+  }
+
+  public toggleDoor(doorId: string) {
+    const door = this.privacyDoors.find((d) => d.id === doorId);
+    if (!door) return;
+    door.isOpen = !door.isOpen;
+    const mat = door.doorMesh.material as THREE.MeshStandardMaterial;
+    const oldMap = mat.map;
+    mat.map = createPrivacyDoorTexture(door.storeName, door.accent, door.isOpen);
+    mat.needsUpdate = true;
+    oldMap?.dispose();
+
+    const nextTarget: InteractionTarget = {
+      type: 'door',
+      doorId: door.id,
+      storeName: door.storeName,
+      isOpen: door.isOpen,
+      label: door.isOpen ? `Close ${door.storeName} Privacy Door` : `Open ${door.storeName} Privacy Door`,
+    };
+    door.interactZone.target = nextTarget;
+    if (this.currentInteract?.type === 'door' && this.currentInteract.doorId === door.id) {
+      this.currentInteract = nextTarget;
+      this.callbacks.onInteractChange?.(nextTarget);
+    }
   }
 
   public applyOutfit(equipped: Partial<Record<ClothingCategory, ClothingItem>>) {
@@ -220,24 +248,56 @@ export class MallEngine {
     if (isMoving) {
       move.normalize();
       const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 26.0 : 12.5;
-      this.character.root.position.x = Math.max(MALL_BOUNDS.minX, Math.min(MALL_BOUNDS.maxX, this.character.root.position.x + move.x * speed * delta));
-      this.character.root.position.z = Math.max(MALL_BOUNDS.minZ, Math.min(MALL_BOUNDS.maxZ, this.character.root.position.z + move.z * speed * delta));
+      const nextX = Math.max(MALL_BOUNDS.minX, Math.min(MALL_BOUNDS.maxX, this.character.root.position.x + move.x * speed * delta));
+      const nextZ = Math.max(MALL_BOUNDS.minZ, Math.min(MALL_BOUNDS.maxZ, this.character.root.position.z + move.z * speed * delta));
+
+      // Prevent walking through CLOSED privacy doors on Theater 3X / Gallari X
+      let blocked = false;
+      for (const door of this.privacyDoors) {
+        if (door.isOpen) continue;
+        const b = door.barrier;
+        if (nextX >= b.minX && nextX <= b.maxX && nextZ >= b.minZ && nextZ <= b.maxZ) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) {
+        this.character.root.position.x = nextX;
+        this.character.root.position.z = nextZ;
+      }
       this.character.root.rotation.y = Math.atan2(move.x, move.z);
     }
 
-    // Smoothly elevate character when walking up gallery stairs or across 2nd-floor mezzanine balconies!
+    // Smoothly elevate character when walking up 5-floor gallery stairs & balconies!
     const px = this.character.root.position.x;
     const pz = this.character.root.position.z;
     let targetGroundY = 0;
     for (const fz of this.floorZones) {
       if (px >= fz.minX && px <= fz.maxX && pz >= fz.minZ && pz <= fz.maxZ) {
         const hy = fz.heightFn(px, pz);
-        if (hy > targetGroundY && Math.abs(hy - this.character.root.position.y) < 1.8) {
+        if (hy > targetGroundY && Math.abs(hy - this.character.root.position.y) < 2.2) {
           targetGroundY = hy;
         }
       }
     }
     this.character.root.position.y += (targetGroundY - this.character.root.position.y) * Math.min(1, delta * 14);
+
+    // Smoothly swing privacy doors open / closed
+    for (const door of this.privacyDoors) {
+      const targetRot = door.isOpen ? Math.PI * 0.52 : 0;
+      door.pivot.rotation.y += (targetRot - door.pivot.rotation.y) * Math.min(1, delta * 7.5);
+    }
+
+    // Animate living strolling NPC shoppers!
+    for (const npc of this.npcs) {
+      npc.t += npc.speed * npc.dir * delta;
+      if (npc.t >= 1) { npc.t = 1; npc.dir = -1; }
+      else if (npc.t <= 0) { npc.t = 0; npc.dir = 1; }
+      npc.group.position.lerpVectors(npc.start, npc.end, npc.t);
+      npc.group.position.y = Math.abs(Math.sin(elapsed * 5.2 + npc.phase)) * 0.03;
+      const targetPt = npc.dir === 1 ? npc.end : npc.start;
+      npc.group.lookAt(targetPt.x, npc.group.position.y, targetPt.z);
+    }
 
     this.character.update(delta, isMoving);
 
