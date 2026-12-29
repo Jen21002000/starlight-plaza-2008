@@ -41,6 +41,28 @@ function probeVideoDuration(url: string): Promise<number | undefined> {
   });
 }
 
+function fileMatchesSlot(key: StoreMediaKey, file: File): boolean {
+  const lower = file.name.toLowerCase();
+  const type = file.type.toLowerCase();
+  switch (key) {
+    case 'music':
+      return type.startsWith('audio/') || lower.endsWith('.mp3');
+    case 'gallariX':
+    case 'gallari':
+      return type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif)$/.test(lower);
+    case 'theater3X':
+    case 'otakuBox':
+    case 'theaterPrime':
+    case 'showShrine':
+    case 'shorts':
+      return type.startsWith('video/') || /\.(mp4|webm|mov|mkv|m4v|avi)$/.test(lower);
+    case 'gameGuys':
+      return /\.(gba|zip)$/.test(lower);
+    case 'gameGold':
+      return /\.(nds|zip)$/.test(lower);
+  }
+}
+
 export const SetupScreen: React.FC<SetupScreenProps> = ({ initialConfig, onEnter }) => {
   const [config, setConfig] = useState<MallConfig>(initialConfig);
 
@@ -85,13 +107,17 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ initialConfig, onEnter
   const handleFolderPick = async (key: StoreMediaKey, fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     const entries: MediaFileEntry[] = [];
-    const list = Array.from(fileList);
+    const list = Array.from(fileList).filter((f) => fileMatchesSlot(key, f));
+
+    // Extract selected folder name if provided by webkitdirectory
+    const firstRelPath = (fileList[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+    const folderName = firstRelPath.includes('/') ? firstRelPath.split('/')[0] : '';
 
     for (let i = 0; i < list.length; i++) {
       const f = list[i];
       const url = URL.createObjectURL(f);
       let duration: number | undefined;
-      if (key === 'theater3X' && f.type.startsWith('video/')) {
+      if (key === 'theater3X' && (f.type.startsWith('video/') || /\.(mp4|webm|mov|mkv|m4v|avi)$/i.test(f.name))) {
         duration = await probeVideoDuration(url);
       }
       entries.push({
@@ -110,7 +136,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ initialConfig, onEnter
       files: { ...prev.files, [key]: entries },
       paths: {
         ...prev.paths,
-        [key]: prev.paths[key] || `${entries.length} file(s) selected`,
+        [key]: folderName ? `${folderName}/ (${entries.length} matching)` : `${entries.length} file(s) loaded`,
       },
     }));
   };
@@ -242,11 +268,11 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ initialConfig, onEnter
                       }
                     />
                     <label className="file-btn" style={{ whiteSpace: 'nowrap' }}>
-                      <FolderOpen size={13} /> Select
+                      <FolderOpen size={13} /> Choose Folder
                       <input
                         type="file"
                         multiple
-                        accept={slot.accept}
+                        {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
                         onChange={(e) => handleFolderPick(slot.key, e.target.files)}
                       />
                     </label>
