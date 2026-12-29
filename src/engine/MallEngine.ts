@@ -46,20 +46,20 @@ export class MallEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.15;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#dbeafe');
-    this.scene.fog = new THREE.FogExp2('#e8e4da', 0.0042);
+    this.scene.fog = new THREE.FogExp2('#e8e4da', 0.0028);
 
     this.camera = new THREE.PerspectiveCamera(62, container.clientWidth / Math.max(1, container.clientHeight), 0.1, 260);
 
     // ── HALO 3-ERA LIGHTING: Warm sunlit skylight + soft cool hemisphere fill ──
-    const hemi = new THREE.HemisphereLight('#f0f9ff', '#b8a992', 1.05);
+    const hemi = new THREE.HemisphereLight('#f0f9ff', '#c2b39c', 1.2);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#fff6e0', 1.65);
+    const sun = new THREE.DirectionalLight('#fff6e0', 1.75);
     sun.position.set(18, 42, 22);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
@@ -74,13 +74,13 @@ export class MallEngine {
     sun.shadow.bias = -0.0006;
     this.scene.add(sun);
 
-    const atriumFill = new THREE.PointLight('#fffbeb', 1.5, 55, 1.2);
-    atriumFill.position.set(0, 10, 14);
+    const atriumFill = new THREE.PointLight('#fffbeb', 2.0, 65, 1.1);
+    atriumFill.position.set(0, 12, 14);
     this.scene.add(atriumFill);
 
     // Build entire mall
     const textures = loadMallTextures(this.renderer);
-    const built = buildStarlightMall(textures, config);
+    const built = buildStarlightMall(textures, config, this.renderer.capabilities.getMaxAnisotropy());
     this.scene.add(built.group);
     this.clerks = built.clerks;
     this.interactables = built.interactables;
