@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { MALL_BOUNDS } from '../data/mallLayout';
 import type { ClothingCategory, ClothingItem, FitTuning, InteractionTarget, MallConfig } from '../types';
 import { CharacterRig } from './characterSystem';
@@ -17,6 +18,9 @@ export class MallEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private pmrem: THREE.PMREMGenerator;
+  private envTex: THREE.Texture;
+  private fog: THREE.FogExp2;
   private character = new CharacterRig();
   private clerks: AnimatedClerk[] = [];
   private npcs: NpcShopper[] = [];
@@ -39,7 +43,7 @@ export class MallEngine {
   private clock = new THREE.Clock();
   private rafId = 0;
   private currentInteract: InteractionTarget | null = null;
-  private lastZone = 'Grand Atrium Court';
+  private lastZone = 'Grand Center Court Atrium';
   private pausedInput = false;
 
   constructor(container: HTMLElement, config: MallConfig, callbacks: EngineCallbacks = {}) {
@@ -57,7 +61,14 @@ export class MallEngine {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#c7e2ff');
-    this.scene.fog = new THREE.FogExp2('#e4e0d8', 0.0022);
+    this.fog = new THREE.FogExp2('#e4e0d8', 0.0022);
+    this.scene.fog = this.fog;
+
+    // Realistic IBL reflections for glass rails, brushed metal, terrazzo, leather & goth hardware
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.envTex = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = this.envTex;
+    this.scene.environmentIntensity = 0.55;
 
     this.camera = new THREE.PerspectiveCamera(64, container.clientWidth / Math.max(1, container.clientHeight), 0.1, 520);
 
@@ -211,12 +222,18 @@ export class MallEngine {
     this.isDragging = false;
   };
 
-  private getZoneName(x: number, z: number): string {
+  private getZoneName(x: number, y: number, z: number): string {
     if (z < -148) return 'Multiplex Auditorium Wing (40 Rooms)';
     if (z < -112) return 'Starlight Cineplex Grand Lobby';
     if (z < -58) return 'Food Court Pavilion';
-    if (z < -28) return 'North Storefront Concourse';
-    if (x > 82) return 'East 2-Story Gallery Museums';
+    if (z < -28 && x <= 82) return 'North Storefront Concourse';
+    if (x > 82 && Math.abs(z) > 10 && Math.abs(z) < 66) {
+      const museum = z < 0 ? 'Gallari X' : 'Gallari';
+      const levelIdx = Math.max(0, Math.min(4, Math.round(-y / 5.4)));
+      const levelLabel = levelIdx === 0 ? '1F' : `B${levelIdx}`;
+      return `${museum} Underground Museum — ${levelLabel}`;
+    }
+    if (x > 82) return 'East Underground Gallery Lobby';
     if (x > 28) return 'East Storefront Concourse';
     if (x < -82) return 'West Mega Arcade District';
     if (x < -28) return 'West Storefront Concourse';
@@ -268,19 +285,29 @@ export class MallEngine {
       this.character.root.rotation.y = Math.atan2(move.x, move.z);
     }
 
-    // Smoothly elevate character when walking up 5-floor gallery stairs & balconies!
+    // Smoothly track elevation across 1F and all 5 underground gallery levels (1F=0, B1=-5.4, B2=-10.8, B3=-16.2, B4=-21.6)
     const px = this.character.root.position.x;
     const pz = this.character.root.position.z;
-    let targetGroundY = 0;
+    const curY = this.character.root.position.y;
+    let bestGroundY: number | null = null;
+    let bestDist = Infinity;
     for (const fz of this.floorZones) {
       if (px >= fz.minX && px <= fz.maxX && pz >= fz.minZ && pz <= fz.maxZ) {
         const hy = fz.heightFn(px, pz);
-        if (hy > targetGroundY && Math.abs(hy - this.character.root.position.y) < 2.2) {
-          targetGroundY = hy;
+        const dist = Math.abs(hy - curY);
+        if (dist < 2.8 && dist < bestDist) {
+          bestDist = dist;
+          bestGroundY = hy;
         }
       }
     }
-    this.character.root.position.y += (targetGroundY - this.character.root.position.y) * Math.min(1, delta * 14);
+    const inUndergroundGallery = px > 82 && px < 138 && Math.abs(pz) > 10 && Math.abs(pz) < 66;
+    const targetGroundY = bestGroundY !== null ? bestGroundY : (inUndergroundGallery ? curY : 0);
+    this.character.root.position.y += (targetGroundY - curY) * Math.min(1, delta * 14);
+
+    // Keep underground gallery air crisp and fog-free so distant artworks stay sharp
+    const targetFogDensity = inUndergroundGallery && this.character.root.position.y < -1.5 ? 0.0005 : 0.0022;
+    this.fog.density += (targetFogDensity - this.fog.density) * Math.min(1, delta * 5);
 
     // Smoothly swing privacy doors open / closed
     for (const door of this.privacyDoors) {
@@ -339,12 +366,15 @@ export class MallEngine {
         Math.cos(this.yaw) * Math.cos(this.pitch) * dist
       );
       const targetCamPos = pPos.clone().add(camOffset);
+      if (inUndergroundGallery && pPos.y < -1.0) {
+        targetCamPos.y = Math.min(targetCamPos.y, pPos.y + 4.35);
+      }
       this.camera.position.lerp(targetCamPos, 0.16);
       this.camera.lookAt(pPos.x, pPos.y + 1.38, pPos.z);
     }
 
     // Check zone name
-    const zone = this.getZoneName(pPos.x, pPos.z);
+    const zone = this.getZoneName(pPos.x, pPos.y, pPos.z);
     if (zone !== this.lastZone) {
       this.lastZone = zone;
       this.callbacks.onZoneChange?.(zone);
@@ -353,11 +383,11 @@ export class MallEngine {
 
     // Nearest interaction prompt
     let closest: InteractionTarget | null = null;
-    let bestDist = Infinity;
+    let bestInteractDist = Infinity;
     for (const iz of this.interactables) {
       const d = pPos.distanceTo(iz.position);
-      if (d < iz.radius && d < bestDist) {
-        bestDist = d;
+      if (d < iz.radius && d < bestInteractDist) {
+        bestInteractDist = d;
         closest = iz.target;
       }
     }
@@ -384,6 +414,8 @@ export class MallEngine {
     this.renderer.domElement.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('mouseup', this.onMouseUp);
+    this.envTex?.dispose();
+    this.pmrem?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

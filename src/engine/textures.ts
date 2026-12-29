@@ -405,7 +405,7 @@ export function createPrivacyDoorTexture(storeName: string, accent: string, isOp
   return tex;
 }
 
-export function createFloorPlaqueTexture(floorNum: number, accent: string): THREE.CanvasTexture {
+export function createFloorPlaqueTexture(floorLabel: number | string, accent: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 256;
@@ -417,12 +417,13 @@ export function createFloorPlaqueTexture(floorNum: number, accent: string): THRE
   ctx.strokeRect(10, 10, 492, 236);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  const lbl = typeof floorLabel === 'number' ? `${floorLabel}F` : floorLabel;
   ctx.fillStyle = accent;
   ctx.font = 'bold 118px "Trebuchet MS", sans-serif';
-  ctx.fillText(`${floorNum}F`, 256, 114);
+  ctx.fillText(lbl, 256, 114);
   ctx.fillStyle = '#f8fafc';
   ctx.font = 'bold 34px "Segoe UI", sans-serif';
-  ctx.fillText(`GALLERY LEVEL ${floorNum}`, 256, 198);
+  ctx.fillText(`GALLERY LEVEL ${lbl}`, 256, 198);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;

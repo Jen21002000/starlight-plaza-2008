@@ -111,12 +111,25 @@ export function buildStarlightMall(textures: MallTextures, config: MallConfig, m
   const potLightMat = new THREE.MeshBasicMaterial({ color: '#fffbeb' });
   const darkInteriorMat = new THREE.MeshStandardMaterial({ color: '#1b1e26', roughness: 0.88 });
 
-  // ── 1. MASSIVE FULL-FOOTPRINT FLOOR (296m × 380m) ──
-  const mainFloor = new THREE.Mesh(new THREE.PlaneGeometry(300, 384), terrazzoMat);
+  // ── 1. MASSIVE FLOOR (cleanly stopped East of X=+82 except the central East lobby Z:-10..+10 so underground galleries B1-B4 have NO blocking Y=0 floor!) ──
+  const mainFloor = new THREE.Mesh(new THREE.PlaneGeometry(236, 384), terrazzoMat);
   mainFloor.rotation.x = -Math.PI / 2;
-  mainFloor.position.set(0, 0, -84);
+  mainFloor.position.set(-36, 0, -84); // covers X: -154 .. +82
   mainFloor.receiveShadow = true;
   group.add(mainFloor);
+  // East floor covering North Cineplex anchor (Z < -66) & central East lobby (Z: -10..+10)
+  const eastCineFloor = new THREE.Mesh(new THREE.PlaneGeometry(66, 208), terrazzoMat);
+  eastCineFloor.rotation.x = -Math.PI / 2;
+  eastCineFloor.position.set(115, 0, -170); // X: +82..+148, Z: -274..-66
+  group.add(eastCineFloor);
+  const eastLobbyFloor = new THREE.Mesh(new THREE.PlaneGeometry(66, 20), terrazzoMat);
+  eastLobbyFloor.rotation.x = -Math.PI / 2;
+  eastLobbyFloor.position.set(115, 0, 0); // X: +82..+148, Z: -10..+10
+  group.add(eastLobbyFloor);
+  const eastSouthCap = new THREE.Mesh(new THREE.PlaneGeometry(66, 38), terrazzoMat);
+  eastSouthCap.rotation.x = -Math.PI / 2;
+  eastSouthCap.position.set(115, 0, 85); // X: +82..+148, Z: +66..+104
+  group.add(eastSouthCap);
 
   // Subtle dark granite accent tiles down every main corridor (like image_3.png!)
   const inlays: [number, number, number, number][] = [
@@ -1034,26 +1047,73 @@ function buildFullSizeMultiplex(
     marquee.position.set(0, 5.2, audD / 2 + 0.35);
     aud.add(marquee);
 
-    // 6 STEEPLY TIERED STADIUM ROWS × 10 PLUSH CRIMSON VELVET SEATS (60 seats per theater!)
+    // 6 STEEPLY TIERED STADIUM ROWS × 10 PLUSH CINEMA RECLINERS (pedestals, armrests, cupholders, headrest bolsters & LED step lights!)
+    const armMat = new THREE.MeshStandardMaterial({ color: '#1b1c24', roughness: 0.45, metalness: 0.25 });
+    const ledAmberMat = new THREE.MeshBasicMaterial({ color: '#fbbf24' });
+    const bolsterMat = new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.72 });
+
     for (let sRow = 0; sRow < 6; sRow++) {
-      const riserH = 0.25 + sRow * 0.42;
-      const rz = -1.2 + sRow * 1.95;
-      // Split seating left & right of a generous center carpet aisle!
+      const riserH = 0.26 + sRow * 0.44;
+      const rz = -1.2 + sRow * 1.98;
+      // Glowing amber LED aisle step lights flanking the center carpet aisle!
+      [-1.05, 1.05].forEach((lx) => {
+        const led = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.14), ledAmberMat);
+        led.position.set(lx, riserH + 0.04, rz - 0.85);
+        aud.add(led);
+      });
+
       [-5.6, 5.6].forEach((sideX) => {
-        const riser = new THREE.Mesh(new THREE.BoxGeometry(8.6, riserH, 1.85), riserMat);
+        const riser = new THREE.Mesh(new THREE.BoxGeometry(8.6, riserH, 1.88), riserMat);
         riser.position.set(sideX, riserH / 2, rz);
         aud.add(riser);
         for (let sc = 0; sc < 5; sc++) {
           const sx = sideX - 3.2 + sc * 1.6;
-          const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.2, 0.72), seatMat);
-          cushion.position.set(sx, riserH + 0.42, rz);
+          // Steel pedestal base
+          const ped = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.3, 0.38), armMat);
+          ped.position.set(sx, riserH + 0.15, rz);
+          aud.add(ped);
+          // Thick contoured recliner cushion
+          const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.2, 0.74), seatMat);
+          cushion.position.set(sx, riserH + 0.4, rz - 0.02);
           aud.add(cushion);
-          const back = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.85, 0.2), seatMat);
-          back.position.set(sx, riserH + 0.85, rz + 0.28);
+          // Tall angled plush backrest
+          const back = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.92, 0.22), seatMat);
+          back.position.set(sx, riserH + 0.86, rz + 0.3);
+          back.rotation.x = 0.14;
           aud.add(back);
+          // Padded headrest bolster
+          const head = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.78, 10), bolsterMat);
+          head.rotation.z = Math.PI / 2;
+          head.position.set(sx, riserH + 1.24, rz + 0.32);
+          aud.add(head);
+          // Armrest consoles with cupholder rings
+          [-0.48, 0.48].forEach((ax) => {
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.62), armMat);
+            arm.position.set(sx + ax, riserH + 0.56, rz - 0.04);
+            aud.add(arm);
+          });
+          const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 10), new THREE.MeshBasicMaterial({ color: '#09090b' }));
+          cup.position.set(sx + 0.48, riserH + 0.64, rz - 0.22);
+          aud.add(cup);
         }
       });
     }
+
+    // Soft atmospheric projector beam shining from rear booth onto the widescreen!
+    const beamGeo = new THREE.ConeGeometry(6.8, audD - 3.2, 20, 1, true);
+    beamGeo.rotateX(Math.PI / 2);
+    const beam = new THREE.Mesh(
+      beamGeo,
+      new THREE.MeshBasicMaterial({
+        color: '#e0f2fe',
+        transparent: true,
+        opacity: 0.055,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    beam.position.set(0, 6.2, -0.4);
+    aud.add(beam);
 
     // Subtle warm auditorium ambient light
     const audLight = new THREE.PointLight(store.accentColor, 1.8, 30, 1.3);
@@ -1112,7 +1172,10 @@ function buildFullSizeMultiplex(
   });
 }
 
-/** HUGE 56m × 56m 5-FLOOR Art Museum with mathematically flush connected staircases & up to 120 crisp artworks! */
+/**
+ * HUGE 56m × 56m 5-LEVEL UNDERGROUND ART MUSEUM (1F = 0m, B1 = -5.4m, B2 = -10.8m, B3 = -16.2m, B4 = -21.6m)
+ * ZERO mall ceiling slicing through ANY gallery artwork!
+ */
 function buildGrandGallery(
   store: StoreDefinition,
   g: THREE.Group,
@@ -1129,29 +1192,54 @@ function buildGrandGallery(
 ) {
   const [w, _unusedH, d] = store.size;
   const totalFloors = 5;
-  const fH = GALLERY_FLOOR_H; // 5.4m per floor
-  const topY = totalFloors * fH + 3.0; // 30.0m museum ceiling!
+  const fH = GALLERY_FLOOR_H; // 5.4m per subterranean floor
+  const bottomY = -(totalFloors - 1) * fH; // -21.6m (B4 floor!)
+  const ceilY = 12.2; // Sits neatly below the global Y=13.8m mall roof — ZERO clipping!
+  const totalH = ceilY - bottomY;
   const balcDepth = 9.5;
-  const backInnerEdgeZ = -d / 2 + balcDepth; // -18.5 — EVERY staircase ends FLUSH right here!
+  const backInnerEdgeZ = -d / 2 + balcDepth; // -18.5 — EVERY staircase hits FLUSH here!
+  const labels = ['1F', 'B1', 'B2', 'B3', 'B4'];
 
   const floorMat = new THREE.MeshStandardMaterial({ map: textures.terrazzo, roughness: 0.16, metalness: 0.12 });
-  const wallMat = new THREE.MeshStandardMaterial({ map: textures.galleryWall, roughness: 0.85 });
+  const wallMat = new THREE.MeshStandardMaterial({ map: textures.galleryWall, roughness: 0.85, side: THREE.DoubleSide });
   const goldMat = new THREE.MeshStandardMaterial({ color: '#d4af37', roughness: 0.28, metalness: 0.86 });
 
-  // Full 30m tall museum outer walls + watertight skylight roof!
-  buildShellRoom(w, topY, d, floorMat, wallMat, g);
+  // Solid bottom floor slab at B4 (-21.6m)
+  const b4Floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), floorMat);
+  b4Floor.rotation.x = -Math.PI / 2;
+  b4Floor.position.y = bottomY;
+  b4Floor.receiveShadow = true;
+  g.add(b4Floor);
+
+  // Full subterranean museum walls descending from ceiling (12.2m) down to B4 (-21.6m)
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(w, totalH, 0.5), wallMat);
+  backWall.position.set(0, bottomY + totalH / 2, -d / 2);
+  g.add(backWall);
+  [-w / 2, w / 2].forEach((sx) => {
+    const side = new THREE.Mesh(new THREE.BoxGeometry(0.5, totalH, d), wallMat);
+    side.position.set(sx, bottomY + totalH / 2, 0);
+    g.add(side);
+  });
+  // Front wall BELOW ground level (seals B1..B4 cleanly!)
+  const subFrontH = -bottomY;
+  const subFront = new THREE.Mesh(new THREE.BoxGeometry(w, subFrontH, 0.5), wallMat);
+  subFront.position.set(0, bottomY + subFrontH / 2, d / 2);
+  g.add(subFront);
+
+  // Bright skylight coffer ceiling above 1F (sits cleanly beneath the mall roof!)
   const roof = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ color: '#f5f2ea', roughness: 0.8, side: THREE.DoubleSide }));
   roof.rotation.x = Math.PI / 2;
-  roof.position.set(0, topY, 0);
+  roof.position.set(0, ceilY, 0);
   g.add(roof);
-  const coffer = new THREE.Mesh(new THREE.BoxGeometry(28, 0.4, 28), new THREE.MeshBasicMaterial({ color: '#fefce8' }));
-  coffer.position.set(0, topY - 0.3, 0);
+  const coffer = new THREE.Mesh(new THREE.BoxGeometry(28, 0.3, 28), new THREE.MeshBasicMaterial({ color: '#fefce8' }));
+  coffer.position.set(0, ceilY - 0.25, 0);
   g.add(coffer);
 
-  // Bright multi-tier gallery illumination
+  // Warm even gallery lighting on EVERY underground floor (1F, B1, B2, B3, B4)
   for (let f = 0; f < totalFloors; f++) {
-    const flLight = new THREE.PointLight('#fffaf0', 3.4, 68, 1.0);
-    flLight.position.set(0, f * fH + 4.4, 0);
+    const fy = -f * fH;
+    const flLight = new THREE.PointLight('#fffaf0', 3.6, 72, 1.0);
+    flLight.position.set(0, fy + 4.2, 0);
     g.add(flLight);
   }
 
@@ -1174,140 +1262,177 @@ function buildGrandGallery(
     });
   };
 
-  // Floor 1 Plaque
-  const p1 = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.6), new THREE.MeshBasicMaterial({ map: createFloorPlaqueTexture(1, store.accentColor) }));
-  p1.position.set(0, 3.8, -d / 2 + 0.45);
-  g.add(p1);
-
-  // Build Floors 2..5 mezzanine balconies + PHYSICALLY CONNECTED FLUSH STAIRCASES!
+  // Build 1F (f=0, Y=0) through B3 (f=3, Y=-16.2) wrap-around balconies overlooking the grand subterranean atrium!
+  // B4 (f=4, Y=-21.6) is the solid bottom exhibition hall.
   const stairW = 5.4;
   const stairRunZ = 14.0;
-  const stairStartZ = backInnerEdgeZ + stairRunZ; // -4.5 → ALWAYS climbs straight to -18.5 FLUSH with balcony!
-  const stairEndZ = backInnerEdgeZ;               // -18.5 (ZERO GAP!)
+  const stairStartZ = backInnerEdgeZ + stairRunZ; // -4.5 → descends FLUSH to -18.5 (B-level balcony!)
+  const stairEndZ = backInnerEdgeZ;               // -18.5
 
-  for (let f = 1; f < totalFloors; f++) {
-    const y = f * fH;
-    const prevY = (f - 1) * fH;
-    const slabTopY = y + 0.3;
+  for (let f = 0; f < totalFloors; f++) {
+    const y = -f * fH;
+    const isBottom = f === totalFloors - 1;
 
-    // Solid wrap-around mezzanine balcony slab (Back + Left + Right)
-    const backSlab = new THREE.Mesh(new THREE.BoxGeometry(w - 0.5, 0.6, balcDepth), floorMat);
-    backSlab.position.set(0, y, -d / 2 + balcDepth / 2);
-    g.add(backSlab);
-
-    // Railings leaving clean OPEN stairwell landing where the staircase enters flush!
-    const useRightStair = f % 2 === 1; // Floor 1→2 right, 2→3 left, 3→4 right, 4→5 left
-    const stairX = useRightStair ? 11.5 : -11.5;
-
-    // Back railing segments split around stair entrance opening
-    const openMin = stairX - stairW / 2 - 0.2;
-    const openMax = stairX + stairW / 2 + 0.2;
-    const leftEdge = -w / 2 + balcDepth;
-    const rightEdge = w / 2 - balcDepth;
-    if (openMin > leftEdge + 0.5) {
-      const segW = openMin - leftEdge;
-      const segR = new THREE.Mesh(new THREE.BoxGeometry(segW, 1.2, 0.1), glassRailMat);
-      segR.position.set(leftEdge + segW / 2, y + 0.9, backInnerEdgeZ - 0.14);
-      g.add(segR);
-      const segH = new THREE.Mesh(new THREE.BoxGeometry(segW, 0.1, 0.16), goldMat);
-      segH.position.set(leftEdge + segW / 2, y + 1.5, backInnerEdgeZ - 0.14);
-      g.add(segH);
-    }
-    if (rightEdge > openMax + 0.5) {
-      const segW = rightEdge - openMax;
-      const segR = new THREE.Mesh(new THREE.BoxGeometry(segW, 1.2, 0.1), glassRailMat);
-      segR.position.set(openMax + segW / 2, y + 0.9, backInnerEdgeZ - 0.14);
-      g.add(segR);
-      const segH = new THREE.Mesh(new THREE.BoxGeometry(segW, 0.1, 0.16), goldMat);
-      segH.position.set(openMax + segW / 2, y + 1.5, backInnerEdgeZ - 0.14);
-      g.add(segH);
-    }
-
-    // Left & Right side balconies
-    [-w / 2 + balcDepth / 2, w / 2 - balcDepth / 2].forEach((sx, sIdx) => {
-      const sideSlab = new THREE.Mesh(new THREE.BoxGeometry(balcDepth, 0.6, d - balcDepth - 2), floorMat);
-      sideSlab.position.set(sx, y, balcDepth / 2 - 1);
-      g.add(sideSlab);
-      const railX = sIdx === 0 ? sx + balcDepth / 2 - 0.14 : sx - balcDepth / 2 + 0.14;
-      const sRail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.2, d - balcDepth - 2), glassRailMat);
-      sRail.position.set(railX, y + 0.9, balcDepth / 2 - 1);
-      g.add(sRail);
-      const sHand = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, d - balcDepth - 2), goldMat);
-      sHand.position.set(railX, y + 1.5, balcDepth / 2 - 1);
-      g.add(sHand);
-    });
-
-    // Floor indicator plaque (2F, 3F, 4F, 5F)
-    const fp = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.6), new THREE.MeshBasicMaterial({ map: createFloorPlaqueTexture(f + 1, store.accentColor) }));
+    // Glowing floor indicator plaque (1F, B1, B2, B3, B4)
+    const fp = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.6), new THREE.MeshBasicMaterial({ map: createFloorPlaqueTexture(labels[f], store.accentColor) }));
     fp.position.set(0, y + 3.8, -d / 2 + 0.45);
     g.add(fp);
 
-    // Walkable FloorZone for this mezzanine level
-    addLocalZone(-w / 2, w / 2, -d / 2, backInnerEdgeZ, () => slabTopY);
-    addLocalZone(-w / 2, -w / 2 + balcDepth, -d / 2, d / 2 - 1, () => slabTopY);
-    addLocalZone(w / 2 - balcDepth, w / 2, -d / 2, d / 2 - 1, () => slabTopY);
+    if (!isBottom) {
+      // Back balcony slab
+      const backSlab = new THREE.Mesh(new THREE.BoxGeometry(w - 0.5, 0.55, balcDepth), floorMat);
+      backSlab.position.set(0, y - 0.275, -d / 2 + balcDepth / 2);
+      g.add(backSlab);
 
-    // Flush connecting staircase from prevY → slabTopY!
-    const steps = 20;
-    for (let s = 0; s < steps; s++) {
-      const t = s / steps;
-      const sy = prevY + (t + 1 / steps) * (slabTopY - prevY);
-      const sz = stairStartZ - t * stairRunZ;
-      const step = new THREE.Mesh(new THREE.BoxGeometry(stairW, 0.28, stairRunZ / steps + 0.14), oakMat);
-      step.position.set(stairX, sy, sz);
-      g.add(step);
-    }
-    // Lower flush landing bridge connecting seamlessly into the side mezzanine balcony!
-    if (f > 1) {
+      // Front entrance apron slab on 1F (so walking in from mall hallway lands solidly on Y=0!)
+      const frontDepth = f === 0 ? 12.0 : 4.0;
+      const frontSlab = new THREE.Mesh(new THREE.BoxGeometry(w - 0.5, 0.55, frontDepth), floorMat);
+      frontSlab.position.set(0, y - 0.275, d / 2 - frontDepth / 2);
+      g.add(frontSlab);
+      addLocalZone(-w / 2, w / 2, d / 2 - frontDepth, d / 2 + 0.5, () => y);
+
+      // Front atrium edge glass safety balustrade overlooking the underground shaft
+      const frontRailW = w - balcDepth * 2;
+      const frontEdgeZ = d / 2 - frontDepth + 0.14;
+      const fRail = new THREE.Mesh(new THREE.BoxGeometry(frontRailW, 1.15, 0.1), glassRailMat);
+      fRail.position.set(0, y + 0.58, frontEdgeZ);
+      g.add(fRail);
+      const fHand = new THREE.Mesh(new THREE.BoxGeometry(frontRailW, 0.1, 0.16), goldMat);
+      fHand.position.set(0, y + 1.18, frontEdgeZ);
+      g.add(fHand);
+
+      // Side balcony slabs (leaving an open doorway in the glass railing where the descending stair landing joins!)
+      const sideMinZ = backInnerEdgeZ;
+      const sideMaxZ = d / 2 - frontDepth;
+      const sideLen = sideMaxZ - sideMinZ;
+      const sideCenterZ = (sideMinZ + sideMaxZ) / 2;
+      const incomingSideIdx = f >= 1 ? ((f - 1) % 2 === 0 ? 1 : 0) : -1;
+      const doorStartZ = -5.0; // matches landing bridge Z (-4.9..-0.1)
+      const doorEndZ = 0.0;
+
+      [-w / 2 + balcDepth / 2, w / 2 - balcDepth / 2].forEach((sx, sIdx) => {
+        const sideSlab = new THREE.Mesh(new THREE.BoxGeometry(balcDepth, 0.55, sideLen), floorMat);
+        sideSlab.position.set(sx, y - 0.275, sideCenterZ);
+        g.add(sideSlab);
+        const railX = sIdx === 0 ? sx + balcDepth / 2 - 0.14 : sx - balcDepth / 2 + 0.14;
+
+        const addRailSeg = (z0: number, z1: number) => {
+          const segLen = z1 - z0;
+          if (segLen < 0.3) return;
+          const zc = (z0 + z1) / 2;
+          const sRail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.15, segLen), glassRailMat);
+          sRail.position.set(railX, y + 0.58, zc);
+          g.add(sRail);
+          const sHand = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, segLen), goldMat);
+          sHand.position.set(railX, y + 1.18, zc);
+          g.add(sHand);
+        };
+
+        if (sIdx === incomingSideIdx) {
+          addRailSeg(sideMinZ, doorStartZ);
+          addRailSeg(doorEndZ, sideMaxZ);
+        } else {
+          addRailSeg(sideMinZ, sideMaxZ);
+        }
+      });
+
+      // Back railing leaving open stair portal on the descending stair side!
+      const nextY = -(f + 1) * fH;
+      const useRightStair = f % 2 === 0; // 1F→B1 right, B1→B2 left, B2→B3 right, B3→B4 left
+      const stairX = useRightStair ? 11.5 : -11.5;
+      const openMin = stairX - stairW / 2 - 0.2;
+      const openMax = stairX + stairW / 2 + 0.2;
+      const leftEdge = -w / 2 + balcDepth;
+      const rightEdge = w / 2 - balcDepth;
+
+      if (openMin > leftEdge + 0.5) {
+        const segW = openMin - leftEdge;
+        const segR = new THREE.Mesh(new THREE.BoxGeometry(segW, 1.15, 0.1), glassRailMat);
+        segR.position.set(leftEdge + segW / 2, y + 0.58, backInnerEdgeZ - 0.14);
+        g.add(segR);
+        const segH = new THREE.Mesh(new THREE.BoxGeometry(segW, 0.1, 0.16), goldMat);
+        segH.position.set(leftEdge + segW / 2, y + 1.18, backInnerEdgeZ - 0.14);
+        g.add(segH);
+      }
+      if (rightEdge > openMax + 0.5) {
+        const segW = rightEdge - openMax;
+        const segR = new THREE.Mesh(new THREE.BoxGeometry(segW, 1.15, 0.1), glassRailMat);
+        segR.position.set(openMax + segW / 2, y + 0.58, backInnerEdgeZ - 0.14);
+        g.add(segR);
+        const segH = new THREE.Mesh(new THREE.BoxGeometry(segW, 0.1, 0.16), goldMat);
+        segH.position.set(openMax + segW / 2, y + 1.18, backInnerEdgeZ - 0.14);
+        g.add(segH);
+      }
+
+      // Walkable FloorZones for this upper floor's balconies
+      addLocalZone(-w / 2, w / 2, -d / 2, backInnerEdgeZ, () => y);
+      addLocalZone(-w / 2, -w / 2 + balcDepth, -d / 2, d / 2, () => y);
+      addLocalZone(w / 2 - balcDepth, w / 2, -d / 2, d / 2, () => y);
+
+      // Flush DESCENDING staircase: starts at backInnerEdgeZ (-18.5, Y=y) → climbs DOWN to stairStartZ (-4.5, Y=nextY)!
+      const steps = 20;
+      for (let s = 0; s < steps; s++) {
+        const t = s / steps;
+        const sy = y + (t + 0.5 / steps) * (nextY - y);
+        const sz = backInnerEdgeZ + t * stairRunZ;
+        const step = new THREE.Mesh(new THREE.BoxGeometry(stairW, 0.28, stairRunZ / steps + 0.16), oakMat);
+        step.position.set(stairX, sy, sz);
+        g.add(step);
+      }
+      // Flush landing bridge tying bottom of staircase directly into side balcony edge (±18.5)!
       const innerSideEdgeX = useRightStair ? w / 2 - balcDepth : -w / 2 + balcDepth;
       const stairOuterX = useRightStair ? stairX - stairW / 2 : stairX + stairW / 2;
       const landMinX = Math.min(innerSideEdgeX, stairOuterX);
       const landMaxX = Math.max(innerSideEdgeX, stairOuterX);
-      const landW = landMaxX - landMinX;
-      const landing = new THREE.Mesh(new THREE.BoxGeometry(landW, 0.36, 4.8), floorMat);
-      landing.position.set((landMinX + landMaxX) / 2, prevY + 0.12, stairStartZ + 2.0);
+      const landing = new THREE.Mesh(new THREE.BoxGeometry(landMaxX - landMinX, 0.36, 4.8), floorMat);
+      landing.position.set((landMinX + landMaxX) / 2, nextY - 0.18, stairStartZ + 2.0);
       g.add(landing);
-      addLocalZone(landMinX - 0.5, landMaxX + 0.5, stairStartZ - 0.6, stairStartZ + 4.6, () => prevY + 0.3);
+      addLocalZone(landMinX - 0.5, landMaxX + 0.5, stairStartZ - 0.6, stairStartZ + 4.6, () => nextY);
+
+      // Glass balustrades along descending flight
+      [-stairW / 2, stairW / 2].forEach((ox) => {
+        const sGlass = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.1, Math.hypot(stairRunZ, y - nextY)), glassRailMat);
+        sGlass.position.set(stairX + ox, (y + nextY) / 2 + 0.72, (backInnerEdgeZ + stairStartZ) / 2);
+        sGlass.rotation.x = -Math.atan2(y - nextY, stairRunZ);
+        g.add(sGlass);
+      });
+
+      // Exact descending stair ramp FloorZone!
+      addLocalZone(stairX - stairW / 2 - 0.3, stairX + stairW / 2 + 0.3, stairEndZ - 0.5, stairStartZ + 0.5, (_lx, lz) => {
+        const t = Math.max(0, Math.min(1, (lz - backInnerEdgeZ) / stairRunZ));
+        return y + t * (nextY - y);
+      });
+    } else {
+      // Bottom floor B4 solid walkable FloorZone
+      addLocalZone(-w / 2, w / 2, -d / 2, d / 2, () => bottomY);
     }
-    // Glass stair balustrades
-    [-stairW / 2, stairW / 2].forEach((ox) => {
-      const sGlass = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.1, Math.hypot(stairRunZ, slabTopY - prevY)), glassRailMat);
-      sGlass.position.set(stairX + ox, (prevY + slabTopY) / 2 + 0.72, (stairStartZ + stairEndZ) / 2);
-      sGlass.rotation.x = Math.atan2(slabTopY - prevY, stairRunZ);
-      g.add(sGlass);
-    });
-    // Exact stair ramp FloorZone!
-    addLocalZone(stairX - stairW / 2 - 0.3, stairX + stairW / 2 + 0.3, stairEndZ - 0.4, stairStartZ + 0.6, (_lx, lz) => {
-      const t = Math.max(0, Math.min(1, (stairStartZ - lz) / stairRunZ));
-      return prevY + t * (slabTopY - prevY);
-    });
   }
 
-  // Central marble sculpture rotunda on ground floor
-  const ped = new THREE.Mesh(new THREE.CylinderGeometry(3.0, 3.3, 1.2, 8), graniteMat);
-  ped.position.set(0, 0.6, 4);
+  // Grand central marble sculpture soaring in the B4 subterranean atrium!
+  const ped = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.6, 1.4, 8), graniteMat);
+  ped.position.set(0, bottomY + 0.7, 4);
   g.add(ped);
-  const sculpt = new THREE.Mesh(new THREE.TorusKnotGeometry(1.3, 0.32, 72, 16), goldMat);
-  sculpt.position.set(0, 3.0, 4);
+  const sculpt = new THREE.Mesh(new THREE.TorusKnotGeometry(1.8, 0.38, 72, 16), goldMat);
+  sculpt.position.set(0, bottomY + 4.0, 4);
   g.add(sculpt);
 
-  // Reception desk & clerk
+  // Reception desk & clerk on 1F entrance apron
   const desk = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.05, 1.3), oakMat);
-  desk.position.set(-14, 0.525, d / 2 - 5);
+  desk.position.set(-14, 0.525, d / 2 - 4.2);
   g.add(desk);
   if (store.clerkUniform) {
     const clerk = buildProceduralClerk(store.clerkUniform);
-    clerk.group.position.set(-14, 0, d / 2 - 6.3);
+    clerk.group.position.set(-14, 0, d / 2 - 5.5);
     g.add(clerk.group);
     clerks.push(clerk);
   }
 
-  // Up to 120 SHARP, ASPECT-RATIO-LOCKED artworks across ALL 5 FLOORS (24 per floor!)
+  // Up to 120 SHARP, ASPECT-RATIO-LOCKED artworks across 1F, B1, B2, B3 & B4 (24 per floor!)
   const files = store.mediaKey ? config.files[store.mediaKey] : [];
   const texLoader = new THREE.TextureLoader();
   const spots: { pos: [number, number, number]; rotY: number; maxW: number; maxH: number }[] = [];
   for (let f = 0; f < totalFloors; f++) {
-    const fy = f * fH + (f === 0 ? 2.9 : 3.05);
+    const fy = -f * fH + 2.85;
     for (let i = 0; i < 8; i++) spots.push({ pos: [-21 + i * 6.0, fy, -d / 2 + 0.42], rotY: 0, maxW: 4.8, maxH: 3.7 });
     for (let i = 0; i < 8; i++) spots.push({ pos: [-w / 2 + 0.42, fy, -20 + i * 5.8], rotY: Math.PI / 2, maxW: 4.5, maxH: 3.6 });
     for (let i = 0; i < 8; i++) spots.push({ pos: [w / 2 - 0.42, fy, -20 + i * 5.8], rotY: -Math.PI / 2, maxW: 4.5, maxH: 3.6 });
@@ -1359,7 +1484,7 @@ function buildGrandGallery(
   interactables.push({
     position: entWorld,
     radius: 8.5,
-    target: { type: 'gallery', mediaKey: store.mediaKey!, storeName: store.name, label: `View ${store.name} Exhibition (${files.length} works, 5 Floors)` },
+    target: { type: 'gallery', mediaKey: store.mediaKey!, storeName: store.name, label: `View ${store.name} Underground Museum (1F–B4, ${files.length} works)` },
   });
 }
 
