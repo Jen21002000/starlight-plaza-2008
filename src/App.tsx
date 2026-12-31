@@ -361,6 +361,30 @@ export function App() {
       )}
 
       {/* Bottom Controls & Mall Radio */}
+      {Object.values(equipped).some(Boolean) && outfitStatus && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 54,
+            left: 16,
+            zIndex: 20,
+            maxWidth: 'calc(100vw - 32px)',
+            padding: '5px 10px',
+            borderRadius: 6,
+            background: 'rgba(15,23,42,0.82)',
+            border: '1px solid rgba(148,163,184,0.28)',
+            fontFamily: 'monospace',
+            fontSize: 10.5,
+            color: outfitStatus.startsWith('Failed') ? '#fca5a5' : '#93c5fd',
+            pointerEvents: 'none',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+        >
+          <strong>3D Fit:</strong> {outfitStatus}
+        </div>
+      )}
       <div className="hud-bottom">
         <div className="hud-controls">
           <strong>WASD</strong> Move • <strong>Shift</strong> Sprint • <strong>Drag Mouse</strong> Orbit • <strong>C</strong> View • <strong>Tab</strong> Phone • <strong>M</strong> Map
