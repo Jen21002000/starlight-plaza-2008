@@ -47,15 +47,15 @@ except ImportError as exc:
 
 # Normalized vertical height bands (fraction of body total height, 0.0 = feet, 1.0 = head top)
 REGION_BANDS = {
-    "shoes": (0.00, 0.14),
-    "shorts": (0.32, 0.57),
-    "skirt": (0.30, 0.58),
-    "bottom": (0.06, 0.58),
-    "underwear": (0.39, 0.56),
-    "dress": (0.22, 0.80),
-    "top": (0.50, 0.82),
-    "hoodie": (0.47, 0.86),
-    "bra": (0.62, 0.78),
+    "shoes": (0.00, 0.13),
+    "shorts": (0.34, 0.56),
+    "skirt": (0.31, 0.57),
+    "bottom": (0.06, 0.57),
+    "underwear": (0.41, 0.55),
+    "dress": (0.24, 0.79),
+    "top": (0.55, 0.81),
+    "hoodie": (0.50, 0.84),
+    "bra": (0.63, 0.77),
     "full": (0.02, 0.90),
 }
 
@@ -82,14 +82,14 @@ def parse_args():
         choices=["auto", *REGION_BANDS.keys()],
         help="Target body region for automatic alignment/scaling",
     )
-    p.add_argument("--offset", type=float, default=0.008, help="Clearance offset in meters (default 0.008)")
+    p.add_argument("--offset", type=float, default=0.009, help="Clearance offset in meters (default 0.009 = 9mm)")
     p.add_argument(
         "--wrap-mode",
-        default="OUTSIDE",
+        default="OUTSIDE_SURFACE",
         choices=["OUTSIDE", "OUTSIDE_SURFACE", "ABOVE_SURFACE", "NONE"],
-        help="OUTSIDE preserves real folds/pleats/hoods and only fixes vertices poking inside the body.",
+        help="OUTSIDE_SURFACE hugs the body cleanly + offset; OUTSIDE keeps loose silhouettes.",
     )
-    p.add_argument("--smooth-iters", type=int, default=2, help="Post-wrap smooth iterations (default 2)")
+    p.add_argument("--smooth-iters", type=int, default=4, help="Post-wrap smooth iterations (default 4)")
     p.add_argument("--body-mesh", default="", help="Optional explicit body mesh object name")
     p.add_argument("--no-armature-export", action="store_true", help="Export mesh only without armature")
     p.add_argument("--limit", type=int, default=0, help="Only fit the first N garments (0 = all)")
@@ -198,9 +198,9 @@ def slice_bbox(mesh_obj, z_min: float, z_max: float):
         return None
     xs.sort()
     ys.sort()
-    # Trim extreme 5% on each end so hanging fingers/hair wisps don't distort width
-    lo = int(len(xs) * 0.05)
-    hi = max(lo + 1, int(len(xs) * 0.95) - 1)
+    # Trim outer 12% on each side so hanging arms/wrists/hands don't inflate torso or hip width
+    lo = int(len(xs) * 0.12)
+    hi = max(lo + 1, int(len(xs) * 0.88) - 1)
     return (xs[lo], xs[hi], ys[lo], ys[hi])
 
 
@@ -329,16 +329,27 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
         target_cx = b_cx
         target_cy = b_cy
 
-    # Slight padding (1.04x width/depth) with strict aspect ratio clamp so clothes never balloon!
-    sx = (b_w * 1.04) / g_w
-    sy = (b_d * 1.05) / g_d
+    # Prevent hanging hands/wrists beside the hips from inflating pants, skirts, dresses, or underwear
+    if region in ("underwear", "skirt", "shorts", "bottom", "dress"):
+        max_core = b_height * 0.23
+        if b_w >= b_d and b_w > max_core:
+            b_w = max_core
+        elif b_d > b_w and b_d > max_core:
+            b_d = max_core
+
+    # Match body core dimensions cleanly so OUTSIDE_SURFACE hugs chest/waist/hips without baggy slack
+    sx = b_w / g_w
+    sy = b_d / g_d
     sz = t_h / g_h
 
     if region == "shoes":
         uni = max(sx, sy, sz) * 0.94
         sx, sy, sz = uni, uni, uni
+    elif wrap_mode == "OUTSIDE_SURFACE" or wrap_mode == "ABOVE_SURFACE":
+        # Let X/Y track actual torso/hip proportions closely while preventing extreme vertical squash
+        avg_xy = (sx + sy) * 0.5
+        sz = max(avg_xy * 0.72, min(avg_xy * 1.35, sz))
     else:
-        # Keep realistic width/depth proportion relative to height so loose dresses/pants don't turn into discs
         avg_xy = min(sx, sy) * 0.65 + max(sx, sy) * 0.35
         sx = max(avg_xy * 0.86, min(avg_xy * 1.16, sx))
         sy = max(avg_xy * 0.86, min(avg_xy * 1.16, sy))
@@ -366,7 +377,7 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
 
             if smooth_iters > 0:
                 sm = gm.modifiers.new(name="AutoFit_Smooth", type="SMOOTH")
-                sm.factor = 0.35
+                sm.factor = 0.42
                 sm.iterations = smooth_iters
                 select_only([gm], active=gm)
                 bpy.ops.object.modifier_apply(modifier=sm.name)
