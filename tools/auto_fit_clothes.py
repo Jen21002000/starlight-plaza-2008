@@ -346,6 +346,116 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
     return g_meshes
 
 
+def _load_and_downscale_image(path: str, is_color: bool, max_size: int = 1024):
+    img = bpy.data.images.load(path, check_existing=True)
+    try:
+        img.colorspace_settings.name = "sRGB" if is_color else "Non-Color"
+    except Exception:
+        pass
+    w, h = img.size[0], img.size[1]
+    if max(w, h) > max_size and w > 0 and h > 0:
+        scale = max_size / float(max(w, h))
+        img.scale(max(1, int(w * scale)), max(1, int(h * scale)))
+    return img
+
+
+def attach_sibling_textures(g_meshes, garment_path: str):
+    """Auto-wires MakeHuman/loose sibling PNG/JPG maps (BaseColor, _NRM, _SPEC, _ROUGH) onto .obj meshes."""
+    g_dir = Path(garment_path).parent
+    candidates = [
+        fp for fp in g_dir.iterdir()
+        if fp.is_file() and fp.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+        and "thumb" not in fp.name.lower()
+    ]
+    if not candidates:
+        return
+
+    # Only override if mesh has no image textures already connected (e.g., plain MakeHuman .obj)
+    needs_material = False
+    for gm in g_meshes:
+        if not gm.data.materials:
+            needs_material = True
+            break
+        has_img = False
+        for mat in gm.data.materials:
+            if mat and mat.use_nodes and mat.node_tree:
+                for node in mat.node_tree.nodes:
+                    if node.type == "TEX_IMAGE" and node.image is not None:
+                        has_img = True
+                        break
+        if not has_img:
+            needs_material = True
+            break
+    if not needs_material:
+        return
+
+    base_map = None
+    normal_map = None
+    rough_map = None
+    metal_map = None
+
+    for fp in sorted(candidates):
+        stem = fp.stem.lower()
+        if any(k in stem for k in ("_nrm", "_normal", "_norm")):
+            normal_map = fp
+        elif any(k in stem for k in ("_rough", "_roughness")):
+            rough_map = fp
+        elif any(k in stem for k in ("_metal", "_metallic")):
+            metal_map = fp
+        elif any(k in stem for k in ("_spec", "_specular")):
+            # Skip raw specular if a dedicated roughness map exists; otherwise treat softly via base material
+            continue
+        elif any(k in stem for k in ("_ao", "_disp", "_bump", "_mask", "_alpha")):
+            continue
+        elif base_map is None:
+            base_map = fp
+
+    if not any([base_map, normal_map, rough_map, metal_map]):
+        return
+
+    mat = bpy.data.materials.new(name=f"Mat_{Path(garment_path).stem}")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out_node = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    nt.links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
+
+    # Safe cloth default roughness so fabrics never look like shiny plastic
+    if "Roughness" in bsdf.inputs:
+        bsdf.inputs["Roughness"].default_value = 0.78
+
+    if base_map is not None:
+        tex_c = nt.nodes.new("ShaderNodeTexImage")
+        tex_c.image = _load_and_downscale_image(str(base_map), is_color=True, max_size=1024)
+        nt.links.new(tex_c.outputs["Color"], bsdf.inputs["Base Color"])
+        # Wire transparency automatically if PNG has cutout alpha (lace/tulle/straps!)
+        if "Alpha" in bsdf.inputs and base_map.suffix.lower() == ".png":
+            nt.links.new(tex_c.outputs["Alpha"], bsdf.inputs["Alpha"])
+
+    if normal_map is not None and "Normal" in bsdf.inputs:
+        tex_n = nt.nodes.new("ShaderNodeTexImage")
+        tex_n.image = _load_and_downscale_image(str(normal_map), is_color=False, max_size=1024)
+        nrm_node = nt.nodes.new("ShaderNodeNormalMap")
+        nt.links.new(tex_n.outputs["Color"], nrm_node.inputs["Color"])
+        nt.links.new(nrm_node.outputs["Normal"], bsdf.inputs["Normal"])
+
+    if rough_map is not None and "Roughness" in bsdf.inputs:
+        tex_r = nt.nodes.new("ShaderNodeTexImage")
+        tex_r.image = _load_and_downscale_image(str(rough_map), is_color=False, max_size=1024)
+        nt.links.new(tex_r.outputs["Color"], bsdf.inputs["Roughness"])
+
+    if metal_map is not None and "Metallic" in bsdf.inputs:
+        tex_m = nt.nodes.new("ShaderNodeTexImage")
+        tex_m.image = _load_and_downscale_image(str(metal_map), is_color=False, max_size=1024)
+        nt.links.new(tex_m.outputs["Color"], bsdf.inputs["Metallic"])
+
+    for gm in g_meshes:
+        gm.data.materials.clear()
+        gm.data.materials.append(mat)
+    print(f"[AutoFit] Wired textures -> Base: {base_map.name if base_map else '-'} | Normal: {normal_map.name if normal_map else '-'}")
+
+
 def export_glb(objs, out_path: str, arm=None, include_armature: bool = True):
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     to_export = list(objs)
@@ -382,7 +492,8 @@ def main():
             raise SystemExit("ERROR: --out-dir is required when using --garments-dir.")
         g_dir = Path(args.garments_dir)
         out_dir = Path(args.out_dir)
-        for fp in sorted(g_dir.iterdir()):
+        # Recursively find garments inside MakeHuman/MPFB2 pack subfolders too!
+        for fp in sorted(g_dir.rglob("*")):
             if fp.is_file() and fp.suffix.lower() in SUPPORTED_EXTS:
                 jobs.append((str(fp), str(out_dir / f"{fp.stem}.glb")))
     else:
@@ -411,6 +522,7 @@ def main():
                 smooth_iters=args.smooth_iters,
                 arm=arm,
             )
+            attach_sibling_textures(fitted, g_path)
             export_glb(fitted, os.path.abspath(out_path), arm=arm, include_armature=not args.no_armature_export)
             print(f"[AutoFit] Saved: {out_path}")
         finally:
