@@ -208,37 +208,51 @@ export class CharacterRig {
     }
 
     const [baseColorTex, normalTex, metallicTex, roughTex] = userTextures;
+    let missingColorCount = 0;
     primaryObj.traverse((child) => {
-      if ((child as THREE.Mesh).isMesh) {
-        const mesh = child as THREE.Mesh;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        // Preserve embedded FBX textures when user didn't upload a replacement BaseColor PNG!
-        const existingMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-        const embeddedMap = (existingMat as THREE.MeshStandardMaterial | THREE.MeshPhongMaterial | undefined)?.map ?? null;
+      if (!(child as THREE.Mesh).isMesh) return;
+      const mesh = child as THREE.Mesh;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+
+      const upgradeMat = (m: THREE.Material): THREE.Material => {
+        const std = m as THREE.MeshStandardMaterial & THREE.MeshPhongMaterial;
+        const embeddedMap = std?.map ?? null;
+        if (!baseColorTex && !embeddedMap) missingColorCount += 1;
         if (baseColorTex || normalTex || metallicTex || roughTex) {
           const finalMap = baseColorTex ?? embeddedMap ?? undefined;
-          mesh.material = new THREE.MeshStandardMaterial({
-            color: finalMap ? '#ffffff' : '#e4bfa3',
+          return new THREE.MeshStandardMaterial({
+            color: finalMap ? '#ffffff' : (std?.color ? std.color.clone() : new THREE.Color('#e4bfa3')),
             map: finalMap,
-            normalMap: normalTex ?? (existingMat as THREE.MeshStandardMaterial | undefined)?.normalMap ?? undefined,
+            normalMap: normalTex ?? std?.normalMap ?? undefined,
             metalnessMap: metallicTex ?? undefined,
             metalness: metallicTex ? 1.0 : 0.04,
             roughnessMap: roughTex ?? undefined,
             roughness: roughTex ? 1.0 : 0.62,
             side: THREE.DoubleSide,
           });
-        } else if (!embeddedMap && existingMat && !(existingMat as THREE.MeshStandardMaterial).color?.getHex) {
-          // Ensure untextured static OBJ gets warm neutral tone instead of stark white
-          mesh.material = new THREE.MeshStandardMaterial({
-            color: '#e4bfa3',
-            roughness: 0.62,
-            metalness: 0.02,
-            side: THREE.DoubleSide,
-          });
         }
-      }
+        if (std && std.color) {
+          // Ensure dark/untextured materials still receive balanced lighting without blowing out pure white
+          if (!embeddedMap && std.color.getHex() === 0xffffff) {
+            const clone = std.clone();
+            clone.color.set('#e4bfa3');
+            clone.side = THREE.DoubleSide;
+            return clone;
+          }
+          std.side = THREE.DoubleSide;
+          return std;
+        }
+        return new THREE.MeshStandardMaterial({ color: '#e4bfa3', roughness: 0.62, metalness: 0.02, side: THREE.DoubleSide });
+      };
+
+      mesh.material = Array.isArray(mesh.material)
+        ? mesh.material.map(upgradeMat)
+        : upgradeMat(mesh.material);
     });
+    if (missingColorCount > 0 && !baseColorTex) {
+      console.warn(`[CharacterRig] ${missingColorCount} mesh(es) have no BaseColor map — attach your BaseColor PNG in Setup if your character looks plain.`);
+    }
 
     // Initialize mixer & advance 1 tick so SkinnedMesh bones reflect TRUE posed bounds!
     if (idleClip || walkClip) {
@@ -945,11 +959,12 @@ export class CharacterRig {
       mesh.material = Array.isArray(mesh.material) ? newMats : newMats[0];
     });
 
+    // Parent holder to modelGroup FIRST so world/local bone coordinates share the exact same store frame!
     holder.add(clone);
-    holder.updateMatrixWorld(true);
+    this.modelGroup.add(holder);
+    this.attachedGarments.push(holder);
     this.modelGroup.updateMatrixWorld(true);
 
-    // Compute exact scale, rotation & ground alignment between glTF skeleton/body and normalized 1.72m modelGroup!
     const invModelGroup = new THREE.Matrix4().copy(this.modelGroup.matrixWorld).invert();
     const toModelLocal = (bone: THREE.Bone) => {
       const wp = new THREE.Vector3();
@@ -974,7 +989,6 @@ export class CharacterRig {
         scaleFactor = lSpan / gSpan;
       }
     } else if (this.primaryObj) {
-      // Fallback: match primaryObj scale only when no bone landmarks exist
       const gBox = new THREE.Box3().setFromObject(clone);
       const gSize = new THREE.Vector3();
       gBox.getSize(gSize);
@@ -983,7 +997,7 @@ export class CharacterRig {
       }
     }
 
-    // Match facing yaw between garment shoulders and live character shoulders
+    // Match facing yaw between garment shoulders and live character shoulders in modelGroup-local space
     if (gLSh && gRSh && lLSh && lRSh) {
       const gDir = toModelLocal(gRSh).sub(toModelLocal(gLSh));
       const lDir = toModelLocal(lRSh).sub(toModelLocal(lLSh));
@@ -993,19 +1007,27 @@ export class CharacterRig {
     }
 
     holder.scale.setScalar(scaleFactor);
-    holder.updateMatrixWorld(true);
+    this.modelGroup.updateMatrixWorld(true);
 
+    // Align hips in modelGroup-LOCAL space (NEVER raw world coordinates!)
     if (gHips && lHips) {
-      const gPos = new THREE.Vector3();
-      const lPos = new THREE.Vector3();
-      gHips.getWorldPosition(gPos);
-      lHips.getWorldPosition(lPos);
-      holder.position.add(lPos.sub(gPos));
+      const gLocal = toModelLocal(gHips);
+      const lLocal = toModelLocal(lHips);
+      holder.position.add(lLocal.sub(gLocal));
+    } else {
+      // No hips bone: center onto normalized body box X/Z and region height
+      const gBox = new THREE.Box3().setFromObject(clone);
+      const gCenter = new THREE.Vector3();
+      gBox.getCenter(gCenter);
+      const localCenter = gCenter.applyMatrix4(invModelGroup);
+      holder.position.x -= localCenter.x;
+      holder.position.z -= localCenter.z;
     }
     holder.position.y += this.fitTuning.offsetY;
-    holder.updateMatrixWorld(true);
+    this.modelGroup.updateMatrixWorld(true);
 
-    // Sync local bone rotation deltas from live character -> garment skeleton (zero bindMatrix mismatch!)
+    // Sync local bone rotation deltas from live character -> garment skeleton
+    let syncedCount = 0;
     if (liveBoneMap.size > 0 && garmentBones.size > 0) {
       for (const [key, gBone] of garmentBones.entries()) {
         const lBone = liveBoneMap.get(key);
@@ -1020,12 +1042,13 @@ export class CharacterRig {
           restGarmentQuat: gBone.quaternion.clone(),
           restLiveQuatInv: lBone.quaternion.clone().invert(),
         });
+        syncedCount += 1;
       }
     }
 
-    this.modelGroup.add(holder);
-    this.attachedGarments.push(holder);
-    console.info(`[CharacterRig] Equipped real .glb garment: ${entry.file} (${cat}, scale=${scaleFactor.toFixed(3)}, bonesSynced=${this.glbBoneSyncs.length})`);
+    console.info(
+      `[CharacterRig] Equipped .glb: ${entry.file} (${cat}) | scale=${scaleFactor.toFixed(3)} | pos=(${holder.position.x.toFixed(2)}, ${holder.position.y.toFixed(2)}, ${holder.position.z.toFixed(2)}) | bonesSynced=${syncedCount}`
+    );
   }
 
   public applyOutfit(equipped: Partial<Record<ClothingCategory, ClothingItem>>, tuning?: FitTuning) {
