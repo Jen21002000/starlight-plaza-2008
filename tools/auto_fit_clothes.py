@@ -509,9 +509,18 @@ def attach_sibling_textures(g_meshes, garment_path: str):
         tex_c = nt.nodes.new("ShaderNodeTexImage")
         tex_c.image = _load_and_downscale_image(str(base_map), is_color=True, max_size=1024)
         nt.links.new(tex_c.outputs["Color"], bsdf.inputs["Base Color"])
-        # Wire transparency automatically if PNG has cutout alpha (lace/tulle/straps!)
+        # Wire transparency ONLY if the PNG actually contains cutout alpha pixels (lace/tulle/fishnet)
         if "Alpha" in bsdf.inputs and base_map.suffix.lower() == ".png":
-            nt.links.new(tex_c.outputs["Alpha"], bsdf.inputs["Alpha"])
+            try:
+                px = tex_c.image.pixels[:]
+                total_px = len(px) // 4
+                step = max(1, total_px // 512)
+                transparent_hits = sum(1 for i in range(0, total_px, step) if px[i * 4 + 3] < 0.92)
+                has_real_alpha = 0 < transparent_hits < max(1, (total_px // step))
+                if has_real_alpha:
+                    nt.links.new(tex_c.outputs["Alpha"], bsdf.inputs["Alpha"])
+            except Exception:
+                pass
 
     if normal_map is not None and "Normal" in bsdf.inputs:
         tex_n = nt.nodes.new("ShaderNodeTexImage")
@@ -557,6 +566,47 @@ def remove_objects(objs):
     for obj in objs:
         if obj.name in bpy.data.objects:
             bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def normalize_body_to_height(body_mesh, arm, target_height: float = 1.72):
+    """Scales any body/armature (e.g. 0.0097m Tripo+Mixamo FBX or 172cm raw FBX) to real meters (1.72m)."""
+    b_min, b_max = world_bbox([body_mesh])
+    raw_h = max(1e-6, b_max.z - b_min.z)
+    scale_mult = target_height / raw_h
+
+    if abs(scale_mult - 1.0) > 0.02:
+        if arm is not None:
+            arm.scale = (arm.scale.x * scale_mult, arm.scale.y * scale_mult, arm.scale.z * scale_mult)
+            if body_mesh.parent != arm:
+                body_mesh.scale = (
+                    body_mesh.scale.x * scale_mult,
+                    body_mesh.scale.y * scale_mult,
+                    body_mesh.scale.z * scale_mult,
+                )
+        else:
+            body_mesh.scale = (
+                body_mesh.scale.x * scale_mult,
+                body_mesh.scale.y * scale_mult,
+                body_mesh.scale.z * scale_mult,
+            )
+        bpy.context.view_layer.update()
+
+    # Ground feet at Z=0 and center X/Y at origin
+    b_min2, b_max2 = world_bbox([body_mesh])
+    dx = -0.5 * (b_min2.x + b_max2.x)
+    dy = -0.5 * (b_min2.y + b_max2.y)
+    dz = -b_min2.z
+    mover = arm if arm is not None else body_mesh
+    mover.location = (mover.location.x + dx, mover.location.y + dy, mover.location.z + dz)
+    if arm is not None and body_mesh.parent != arm:
+        body_mesh.location = (body_mesh.location.x + dx, body_mesh.location.y + dy, body_mesh.location.z + dz)
+    bpy.context.view_layer.update()
+
+    b_min3, b_max3 = world_bbox([body_mesh])
+    print(
+        f"[AutoFit] Normalized body: rawH={raw_h:.4f}m -> {b_max3.z - b_min3.z:.3f}m "
+        f"(x{scale_mult:.2f}) | size=({b_max3.x - b_min3.x:.3f}x{b_max3.y - b_min3.y:.3f}x{b_max3.z - b_min3.z:.3f}m)"
+    )
 
 
 def main():
@@ -611,6 +661,7 @@ def main():
     body_objs = import_asset(os.path.abspath(args.body))
     body_mesh, arm = pick_body_mesh_and_armature(body_objs, args.body_mesh)
     print(f"[AutoFit] Loaded body mesh: '{body_mesh.name}' | Armature: '{arm.name if arm else 'NONE (static)'}'")
+    normalize_body_to_height(body_mesh, arm, target_height=1.72)
 
     manifest = []
     out_root = Path(args.out_dir) if args.out_dir else Path(args.out).parent
