@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory=$true)][string]$ClothesDir,
     [string]$OutDir = "public\clothes",
     [string]$Region = "auto",
-    [double]$Offset = 0.009,
+    [double]$Offset = 0.015,
     [string]$WrapMode = "OUTSIDE_SURFACE",
     [int]$Limit = 0,
     [string]$Filter = ""

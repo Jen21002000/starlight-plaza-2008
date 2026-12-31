@@ -82,7 +82,7 @@ def parse_args():
         choices=["auto", *REGION_BANDS.keys()],
         help="Target body region for automatic alignment/scaling",
     )
-    p.add_argument("--offset", type=float, default=0.009, help="Clearance offset in meters (default 0.009 = 9mm)")
+    p.add_argument("--offset", type=float, default=0.015, help="Clearance offset in meters (default 0.015 = 15mm)")
     p.add_argument(
         "--wrap-mode",
         default="OUTSIDE_SURFACE",
@@ -367,6 +367,14 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
     # Non-destructive clipping push-out + clean 4-bone normalized weight transfer
     for gm in g_meshes:
         if wrap_mode != "NONE":
+            # Subdivide low-poly shirts (<1800 verts) so triangles curve smoothly over breasts instead of cutting through!
+            if len(gm.data.vertices) < 1800:
+                sub = gm.modifiers.new(name="AutoFit_Subsurf", type="SUBSURF")
+                sub.levels = 1
+                sub.render_levels = 1
+                select_only([gm], active=gm)
+                bpy.ops.object.modifier_apply(modifier=sub.name)
+
             sw = gm.modifiers.new(name="AutoFit_Shrinkwrap", type="SHRINKWRAP")
             sw.target = body_mesh
             sw.wrap_method = "NEAREST_SURFACEPOINT"
@@ -377,10 +385,20 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
 
             if smooth_iters > 0:
                 sm = gm.modifiers.new(name="AutoFit_Smooth", type="SMOOTH")
-                sm.factor = 0.42
+                sm.factor = 0.35
                 sm.iterations = smooth_iters
                 select_only([gm], active=gm)
                 bpy.ops.object.modifier_apply(modifier=sm.name)
+
+            # Critical anti-clip pass: Smooth pulls convex areas (breasts/ribs/shoulders) inward,
+            # so push every remaining inside vertex back outside the body surface!
+            sw2 = gm.modifiers.new(name="AutoFit_AntiClip", type="SHRINKWRAP")
+            sw2.target = body_mesh
+            sw2.wrap_method = "NEAREST_SURFACEPOINT"
+            sw2.wrap_mode = "OUTSIDE"
+            sw2.offset = offset + 0.002
+            select_only([gm], active=gm)
+            bpy.ops.object.modifier_apply(modifier=sw2.name)
 
         try:
             select_only([gm], active=gm)
@@ -447,6 +465,10 @@ def _load_and_downscale_image(path: str, is_color: bool, max_size: int = 1024):
     if max(w, h) > max_size and w > 0 and h > 0:
         scale = max_size / float(max(w, h))
         img.scale(max(1, int(w * scale)), max(1, int(h * scale)))
+        try:
+            img.pack()
+        except Exception:
+            pass
     return img
 
 
