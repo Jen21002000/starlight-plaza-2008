@@ -49,6 +49,15 @@ function classifyBoneRole(raw: string): BoneRole {
   return 'other';
 }
 
+interface AnatFrame {
+  origin: THREE.Vector3;
+  right: THREE.Vector3;
+  forward: THREE.Vector3;
+  bMinY: number;
+  bScale: number;
+  bindMatrixInv: THREE.Matrix4;
+}
+
 interface SourceBodyMesh {
   mesh: THREE.Mesh;
   isSkinned: boolean;
@@ -56,6 +65,8 @@ interface SourceBodyMesh {
   posedPositions: Float32Array;
   /** Bind-pose anatomical positions (u=left-right from spine, y=0..1.72m, w=back-to-front) for razor-symmetrical garment cuts! */
   anatPositions: Float32Array;
+  /** Exact bind-pose frame transform for mapping procedural skirts/dress hems back to SkinnedMesh local space */
+  anatFrame?: AnatFrame;
   /** Dominant bone role per vertex (only populated for SkinnedMesh) */
   vertexRoles: BoneRole[];
   /** Arm/hand total weight per vertex (used to exclude hanging arms from torso/hips/pants!) */
@@ -387,6 +398,7 @@ export class CharacterRig {
 
       // Build exact symmetrical BIND-POSE anatomical frame from skeleton boneInverses
       let builtAnat = false;
+      let anatFrame: AnatFrame | undefined;
       if (isSkinned) {
         const sm = mesh as THREE.SkinnedMesh;
         const bones = sm.skeleton.bones;
@@ -427,6 +439,14 @@ export class CharacterRig {
               anatPositions[i * 3 + 1] = (v.y - bMinY) * bScale;
               anatPositions[i * 3 + 2] = d.dot(forward) * bScale;
             }
+            anatFrame = {
+              origin: pHips.clone(),
+              right: right.clone(),
+              forward: forward.clone(),
+              bMinY,
+              bScale,
+              bindMatrixInv: sm.bindMatrix.clone().invert(),
+            };
             builtAnat = true;
           }
         }
@@ -482,6 +502,7 @@ export class CharacterRig {
         isSkinned,
         posedPositions,
         anatPositions,
+        anatFrame,
         vertexRoles,
         armWeights,
         indices,
@@ -536,18 +557,21 @@ export class CharacterRig {
       side: THREE.DoubleSide,
       roughness: 1.0,
       metalness: 0.03,
+      transparent: false,
+      opacity: 1.0,
+      depthWrite: true,
       polygonOffset: true,
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4,
     };
     switch (item.materialStyle) {
-      case 'leather': props.roughness = 0.85; props.metalness = 0.14; props.bumpScale = 0.014; break;
-      case 'satin': props.roughness = 0.88; props.metalness = 0.16; props.bumpScale = 0.004; break;
-      case 'velvet': props.roughness = 1.0; props.metalness = 0.04; props.bumpScale = 0.012; break;
-      case 'denim': props.roughness = 0.96; props.metalness = 0.02; props.bumpScale = 0.016; break;
-      case 'lace': props.roughness = 0.92; props.transparent = true; props.opacity = 0.92; break;
-      case 'metal': props.roughness = 0.55; props.metalness = 0.92; props.color = item.accentHex; break;
-      case 'knit': props.roughness = 1.0; props.metalness = 0.02; props.bumpScale = 0.018; break;
+      case 'leather': props.roughness = 0.82; props.metalness = 0.16; props.bumpScale = 0.015; break;
+      case 'satin': props.roughness = 0.80; props.metalness = 0.18; props.bumpScale = 0.004; break;
+      case 'velvet': props.roughness = 1.0; props.metalness = 0.04; props.bumpScale = 0.014; break;
+      case 'denim': props.roughness = 0.96; props.metalness = 0.02; props.bumpScale = 0.018; break;
+      case 'lace': props.roughness = 0.92; props.bumpScale = 0.016; break;
+      case 'metal': props.roughness = 0.50; props.metalness = 0.92; props.color = item.accentHex; break;
+      case 'knit': props.roughness = 1.0; props.metalness = 0.02; props.bumpScale = 0.020; break;
     }
     return new THREE.MeshStandardMaterial(props);
   }
@@ -954,6 +978,219 @@ export class CharacterRig {
 
     createOneShoe(leftPts, 'L');
     createOneShoe(rightPts, 'R');
+    return out;
+  }
+
+  /**
+   * Builds a REAL continuous, solid, opaque skirt SkinnedMesh (A-line, mini, midi, maxi, pleated kilt, or pencil)
+   * fitted directly to the character's bind-pose waist & hip rings — ZERO butt crack, ZERO crotch split, ZERO see-through!
+   */
+  private buildRealSkirt(
+    cat: ClothingCategory,
+    item: ClothingItem,
+    mat: THREE.Material,
+    opts: { minYFrac: number; maxYFrac: number; flare: number; pleated: boolean; pencil: boolean }
+  ): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [];
+    const src = this.sourceMeshes.find((m) => m.isSkinned && !m.isAccessoryOrHair && m.anatFrame);
+    if (!src || !src.anatFrame) return out;
+
+    const frame = src.anatFrame;
+    const origSkin = src.mesh as THREE.SkinnedMesh;
+    const bones = origSkin.skeleton.bones;
+    const findBoneIdx = (re: RegExp) => bones.findIndex((b) => re.test(b.name.toLowerCase()));
+    const iHips = Math.max(0, findBoneIdx(/hips|pelvis/));
+    const iLUp = findBoneIdx(/leftupleg|leftthigh|leftupperleg/);
+    const iRUp = findBoneIdx(/rightupleg|rightthigh|rightupperleg/);
+
+    const dy = this.fitTuning.offsetY;
+    const easeExtra = (this.fitTuning.ease - 1.0) * 0.06;
+    const ap = src.anatPositions;
+    const count = ap.length / 3;
+
+    // Measure exact non-arm horizontal cross-section envelope across the waist..hip band
+    const measureRing = (yFracTarget: number) => {
+      let mnU = Infinity, mxU = -Infinity, mnW = Infinity, mxW = -Infinity;
+      for (let i = 0; i < count; i++) {
+        if (src.armWeights[i] > 0.5) continue;
+        const yf = (ap[i * 3 + 1] + dy) / this.height;
+        if (Math.abs(yf - yFracTarget) > 0.022) continue;
+        const u = ap[i * 3];
+        const w = ap[i * 3 + 2];
+        if (u < mnU) mnU = u;
+        if (u > mxU) mxU = u;
+        if (w < mnW) mnW = w;
+        if (w > mxW) mxW = w;
+      }
+      if (!isFinite(mnU)) return { cu: 0, cw: 0, ru: 0.19, rw: 0.135 };
+      return {
+        cu: (mnU + mxU) * 0.5,
+        cw: (mnW + mxW) * 0.5,
+        ru: Math.max(0.14, (mxU - mnU) * 0.5),
+        rw: Math.max(0.11, (mxW - mnW) * 0.5),
+      };
+    };
+
+    const rWaist = measureRing(opts.maxYFrac);
+    const rHighHip = measureRing(Math.max(opts.minYFrac, opts.maxYFrac - 0.045));
+    const rFullHip = measureRing(Math.min(opts.maxYFrac - 0.06, 0.475));
+
+    const segs = 56;
+    const rings = 14;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const skinIdx: number[] = [];
+    const skinW: number[] = [];
+    const indices: number[] = [];
+
+    const pBind = new THREE.Vector3();
+    const pleatCount = 16;
+
+    for (let ry = 0; ry <= rings; ry++) {
+      const t = ry / rings; // 0 = waist, 1 = hem
+      const yFrac = opts.maxYFrac + (opts.minYFrac - opts.maxYFrac) * t;
+      const y = yFrac * this.height - dy;
+
+      // Smoothly interpolate elliptical cross-section from waist -> hip -> flared hem
+      let cu: number;
+      let cw: number;
+      let ru: number;
+      let rw: number;
+      if (t < 0.28) {
+        const s = t / 0.28;
+        cu = THREE.MathUtils.lerp(rWaist.cu, rHighHip.cu, s);
+        cw = THREE.MathUtils.lerp(rWaist.cw, rHighHip.cw, s);
+        ru = THREE.MathUtils.lerp(rWaist.ru, rHighHip.ru, s);
+        rw = THREE.MathUtils.lerp(rWaist.rw, rHighHip.rw, s);
+      } else {
+        const s = (t - 0.28) / 0.72;
+        const baseRu = Math.max(rHighHip.ru, rFullHip.ru);
+        const baseRw = Math.max(rHighHip.rw, rFullHip.rw);
+        cu = THREE.MathUtils.lerp(rHighHip.cu, rFullHip.cu, Math.min(1, s));
+        cw = THREE.MathUtils.lerp(rHighHip.cw, rFullHip.cw, Math.min(1, s));
+        const hipToHemFlare = opts.pencil ? -0.015 * s : opts.flare * Math.pow(s, 1.1);
+        ru = baseRu + hipToHemFlare;
+        rw = baseRw + hipToHemFlare * 0.92;
+      }
+
+      // Guarantee generous body clearance so zero skin or glute crease ever pokes through!
+      const clearance = 0.018 + easeExtra;
+      ru += clearance;
+      rw += clearance;
+
+      for (let s = 0; s <= segs; s++) {
+        const frac = s / segs;
+        const ang = frac * Math.PI * 2;
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+
+        const pleatAmp = opts.pleated ? 0.014 * Math.pow(t, 0.85) * Math.sin(ang * pleatCount) : 0;
+        const u = cu + (ru + pleatAmp) * ca;
+        const w = cw + (rw + pleatAmp) * sa;
+
+        pBind.copy(frame.origin)
+          .addScaledVector(frame.right, u / frame.bScale)
+          .addScaledVector(frame.forward, w / frame.bScale);
+        pBind.y = frame.bMinY + y / frame.bScale;
+        pBind.applyMatrix4(frame.bindMatrixInv);
+
+        positions.push(pBind.x, pBind.y, pBind.z);
+        uvs.push(frac * 2.8, t * (opts.maxYFrac - opts.minYFrac) * 4.2);
+
+        // Smooth Hips -> LeftUpLeg / RightUpLeg weighting so skirt sways naturally while walking!
+        const legBlend = THREE.MathUtils.clamp((t - 0.16) * 0.85, 0, 0.58);
+        if (iLUp >= 0 && iRUp >= 0 && legBlend > 0.01) {
+          const rightMix = THREE.MathUtils.clamp(ca * 0.5 + 0.5, 0, 1);
+          const wL = legBlend * (1 - rightMix);
+          const wR = legBlend * rightMix;
+          const wH = 1 - legBlend;
+          skinIdx.push(iHips, iLUp, iRUp, 0);
+          skinW.push(wH, wL, wR, 0);
+        } else {
+          skinIdx.push(iHips, 0, 0, 0);
+          skinW.push(1, 0, 0, 0);
+        }
+      }
+    }
+
+    const rowStride = segs + 1;
+    for (let ry = 0; ry < rings; ry++) {
+      for (let s = 0; s < segs; s++) {
+        const a = ry * rowStride + s;
+        const b = a + 1;
+        const c = (ry + 1) * rowStride + s;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIdx, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinW, 4));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const skirtSkin = new THREE.SkinnedMesh(geo, mat);
+    skirtSkin.bindMode = origSkin.bindMode;
+    skirtSkin.bind(origSkin.skeleton, origSkin.bindMatrix);
+    skirtSkin.castShadow = true;
+    skirtSkin.receiveShadow = true;
+    skirtSkin.frustumCulled = false;
+    skirtSkin.name = `real_skirt_${cat}_${item.id}`;
+    origSkin.parent?.add(skirtSkin);
+    out.push(skirtSkin);
+
+    // Slim structured waistband ring for real garment polish!
+    const beltMat = new THREE.MeshStandardMaterial({
+      color: liftDarkHex(item.accentHex),
+      roughness: 0.55,
+      metalness: 0.18,
+      side: THREE.DoubleSide,
+    });
+    const wbPos: number[] = [];
+    const wbSI: number[] = [];
+    const wbSW: number[] = [];
+    const wbIdx: number[] = [];
+    const wbH = 0.022;
+    for (let r = 0; r <= 1; r++) {
+      const y = (opts.maxYFrac + wbH * (0.5 - r)) * this.height - dy;
+      for (let s = 0; s <= segs; s++) {
+        const ang = (s / segs) * Math.PI * 2;
+        const u = rWaist.cu + (rWaist.ru + 0.024 + easeExtra) * Math.cos(ang);
+        const w = rWaist.cw + (rWaist.rw + 0.024 + easeExtra) * Math.sin(ang);
+        pBind.copy(frame.origin)
+          .addScaledVector(frame.right, u / frame.bScale)
+          .addScaledVector(frame.forward, w / frame.bScale);
+        pBind.y = frame.bMinY + y / frame.bScale;
+        pBind.applyMatrix4(frame.bindMatrixInv);
+        wbPos.push(pBind.x, pBind.y, pBind.z);
+        wbSI.push(iHips, 0, 0, 0);
+        wbSW.push(1, 0, 0, 0);
+      }
+    }
+    for (let s = 0; s < segs; s++) {
+      const a = s;
+      const b = s + 1;
+      const c = rowStride + s;
+      const d = c + 1;
+      wbIdx.push(a, c, b, b, c, d);
+    }
+    const wbGeo = new THREE.BufferGeometry();
+    wbGeo.setAttribute('position', new THREE.Float32BufferAttribute(wbPos, 3));
+    wbGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(wbSI, 4));
+    wbGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(wbSW, 4));
+    wbGeo.setIndex(wbIdx);
+    wbGeo.computeVertexNormals();
+    const wbSkin = new THREE.SkinnedMesh(wbGeo, beltMat);
+    wbSkin.bindMode = origSkin.bindMode;
+    wbSkin.bind(origSkin.skeleton, origSkin.bindMatrix);
+    wbSkin.castShadow = true;
+    wbSkin.frustumCulled = false;
+    origSkin.parent?.add(wbSkin);
+    out.push(wbSkin);
+
     return out;
   }
 
@@ -1403,24 +1640,37 @@ export class CharacterRig {
       }
 
       if (cat === 'shirts_blouses') {
-        const longSleeve = /long|flannel|raglan|bell-sleeve|mesh/.test(lowName);
+        const isSleeveless = /tank|cami|camisole|halter|strap|tube|corset|bustier|sleeveless|cold-shoulder/.test(lowName);
+        const longSleeve = !isSleeveless && /long|flannel|raglan|bell-sleeve|mesh|turtleneck|peasant|button-up|button-down|jabot|boatneck|waffle|henley/.test(lowName);
+        const isCropped = /crop/.test(lowName);
+        const torsoMinY = isCropped ? 0.61 : 0.558;
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
             if (role === 'head' || role === 'shin' || role === 'foot' || role === 'hand') return false;
-            // Allow 'hips' role so minYFn cuts a RAZOR-STRAIGHT waist hem instead of jagged bone-role stairs!
-            if (y < 0.515 || y > 0.825) return false;
-            const onCoreTorso = Math.abs(x) < 0.215 && y >= 0.52 && y <= 0.815;
+            if (y < (longSleeve ? 0.49 : torsoMinY - 0.04) || y > 0.84) return false;
+            const onCoreTorso = Math.abs(x) < 0.195 && y >= torsoMinY - 0.03 && y <= 0.83;
             if (!onCoreTorso) {
-              if (!longSleeve && armW > 0.82) return false;
-              if (role === 'arm' && !longSleeve && y < 0.66) return false;
-              if (Math.abs(x) > (longSleeve ? 0.34 : 0.265)) return false;
+              if (isSleeveless) return false;
+              if (!longSleeve && armW > 0.85 && y < 0.67) return false;
+              if (Math.abs(x) > (longSleeve ? 0.345 : 0.255)) return false;
             }
             return true;
-          }, 0.0155, {
-            minYFn: () => 0.558,
-            maxYFn: (x, z) => (z > 0.04 ? 0.770 - Math.max(0, 0.034 - Math.abs(x) * 0.32) : 0.785),
-            maxAbsXFn: (yFrac) => (longSleeve ? (yFrac < 0.65 ? 0.325 : 0.30) : (yFrac > 0.70 ? 0.255 : yFrac > 0.66 ? 0.228 : 0.198)),
-            flareFn: (yFrac) => Math.max(0, (0.64 - yFrac) * 0.035),
+          }, 0.020, {
+            // Wrist-aware hem: torso stops cleanly at waist, long sleeves reach all the way to the wrists (0.514)!
+            minYFn: (x) => (longSleeve && Math.abs(x) >= 0.195 ? 0.516 : (isSleeveless ? torsoMinY : (Math.abs(x) >= 0.20 ? 0.680 : torsoMinY))),
+            // Real covered shoulders (up to 0.816 outside neck opening) with smooth centered scoop neckline!
+            maxYFn: (x, z) => {
+              const ax = Math.abs(x);
+              if (ax < 0.085) {
+                return z > 0.02 ? 0.745 + (ax / 0.085) * 0.062 : 0.790 + (ax / 0.085) * 0.022;
+              }
+              return 0.814;
+            },
+            maxAbsXFn: (yFrac) =>
+              isSleeveless ? (yFrac > 0.74 ? 0.175 : 0.188)
+                : longSleeve ? 0.34
+                  : (yFrac > 0.68 ? 0.245 : 0.195),
+            flareFn: (yFrac) => Math.max(0, (0.64 - yFrac) * 0.028),
             uvScale: 2.3,
           })
         );
@@ -1428,18 +1678,22 @@ export class CharacterRig {
 
       if (cat === 'hoodies_coats') {
         const isCoat = /coat|trench|duster|parka|cloak/.test(lowName);
-        const minY = isCoat ? 0.365 : 0.52;
+        const torsoMinY = isCoat ? 0.38 : 0.535;
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role) => {
             if (role === 'head' || role === 'hand' || role === 'shin' || role === 'foot') return false;
-            if (y < minY - 0.04 || y > 0.83) return false;
-            if (Math.abs(x) > 0.35) return false;
+            if (y < Math.min(torsoMinY, 0.51) - 0.04 || y > 0.84) return false;
+            if (Math.abs(x) > 0.355) return false;
             return true;
-          }, 0.022, {
-            minYFn: () => minY,
-            maxYFn: () => 0.802,
-            maxAbsXFn: () => 0.34,
-            flareFn: (yFrac) => (isCoat ? Math.max(0, (0.58 - yFrac) * 0.11) : Math.max(0, (0.64 - yFrac) * 0.05)),
+          }, 0.025, {
+            minYFn: (x) => (Math.abs(x) >= 0.20 ? 0.514 : torsoMinY),
+            maxYFn: (x, z) => {
+              const ax = Math.abs(x);
+              if (ax < 0.09) return z > 0.02 ? 0.758 + (ax / 0.09) * 0.056 : 0.816;
+              return 0.818;
+            },
+            maxAbsXFn: () => 0.35,
+            flareFn: (yFrac) => (isCoat ? Math.max(0, (0.58 - yFrac) * 0.10) : Math.max(0, (0.64 - yFrac) * 0.04)),
             uvScale: 2.0,
           })
         );
@@ -1449,29 +1703,28 @@ export class CharacterRig {
         const isSkirt = /skirt|kilt/.test(lowName);
         const isShorts = /short/.test(lowName);
         if (isSkirt) {
-          const minY = lowName.includes('maxi') ? 0.145 : lowName.includes('midi') ? 0.265 : 0.355;
+          const isMaxi = /maxi/.test(lowName);
+          const isMidi = /midi/.test(lowName);
+          const isPleated = /pleat|kilt|tulle|tiered|ruffle/.test(lowName);
+          const isPencil = /pencil/.test(lowName);
           pushAll(
-            this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-              if (armW > 0.85 || role === 'head' || role === 'foot') return false;
-              return y >= minY - 0.04 && y <= 0.60 && Math.abs(x) < 0.295;
-            }, 0.0185, {
-              minYFn: () => minY,
-              maxYFn: () => 0.562,
-              maxAbsXFn: () => 0.275,
-              flareFn: (yFrac) => Math.max(0, (0.56 - yFrac) * 0.18),
-              uvScale: 2.5,
+            this.buildRealSkirt(cat, item, mat, {
+              minYFrac: isMaxi ? 0.09 : isMidi ? 0.24 : 0.365,
+              maxYFrac: 0.566,
+              flare: isMaxi ? 0.17 : isMidi ? 0.12 : 0.085,
+              pleated: isPleated,
+              pencil: isPencil,
             })
           );
         } else {
           const minY = isShorts ? 0.365 : 0.078;
           pushAll(
             this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-              // Stop Mixamo bled hand/arm weights (0.28..0.80) from punching a bare hole out of the outer hip/thigh!
               if (armW > 0.85 || role === 'head' || role === 'foot') return false;
               if (y < minY - 0.04 || y > 0.60) return false;
               if (Math.abs(x) > 0.305) return false;
               return true;
-            }, 0.0165, {
+            }, 0.0175, {
               minYFn: () => minY,
               maxYFn: () => 0.556,
               maxAbsXFn: (yFrac) => (yFrac > 0.38 ? 0.275 : 0.285),
@@ -1483,20 +1736,35 @@ export class CharacterRig {
       }
 
       if (cat === 'dresses') {
+        const isMaxi = /maxi|gown|long/.test(lowName);
+        const isMini = /mini|cocktail|party|baby/.test(lowName);
+        // Fitted opaque bodice down to the waist
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
             if (role === 'head' || role === 'shin' || role === 'foot' || role === 'hand') return false;
-            const onCoreTorso = Math.abs(x) < 0.215 && y >= 0.52;
+            if (y < 0.52 || y > 0.83) return false;
+            const onCoreTorso = Math.abs(x) < 0.195;
             if (!onCoreTorso && armW > 0.82) return false;
-            if (y < 0.21 || y > 0.82) return false;
-            if (Math.abs(x) > 0.295) return false;
-            return true;
-          }, 0.0165, {
-            minYFn: () => 0.245,
-            maxYFn: (x, z) => (z > 0.04 ? 0.770 - Math.max(0, 0.032 - Math.abs(x) * 0.30) : 0.785),
-            maxAbsXFn: (yFrac) => (yFrac > 0.60 ? 0.245 : 0.275),
-            flareFn: (yFrac) => Math.max(0, (0.55 - yFrac) * 0.19),
+            return Math.abs(x) < 0.21;
+          }, 0.019, {
+            minYFn: () => 0.554,
+            maxYFn: (x, z) => {
+              const ax = Math.abs(x);
+              if (ax < 0.09) return z > 0.02 ? 0.742 + (ax / 0.09) * 0.060 : 0.788 + (ax / 0.09) * 0.022;
+              return 0.805;
+            },
+            maxAbsXFn: () => 0.198,
             uvScale: 2.4,
+          })
+        );
+        // Seamless flowing real skirt from waist down to hem!
+        pushAll(
+          this.buildRealSkirt(cat, item, mat, {
+            minYFrac: isMaxi ? 0.095 : isMini ? 0.355 : 0.245,
+            maxYFrac: 0.562,
+            flare: isMaxi ? 0.18 : isMini ? 0.095 : 0.135,
+            pleated: /pleat|tier|ruffle|frill/.test(lowName),
+            pencil: /bodycon|tube|pencil/.test(lowName),
           })
         );
       }
