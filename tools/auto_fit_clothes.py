@@ -238,6 +238,183 @@ def pick_body_mesh_and_armature(imported_objs, explicit_name: str):
     return body_mesh, arm
 
 
+def _build_radial_envelope(pts, z_min: float, z_max: float, cx: float, cy: float, z_bins: int = 56, a_bins: int = 48):
+    import math
+    raw = [[0.0] * a_bins for _ in range(z_bins)]
+    z_span = max(1e-4, z_max - z_min)
+    for x, y, z in pts:
+        if z < z_min or z > z_max:
+            continue
+        zb = min(z_bins - 1, max(0, int((z - z_min) / z_span * (z_bins - 1))))
+        ang = math.atan2(y - cy, x - cx)
+        ab = int(((ang + math.pi) / (2.0 * math.pi)) * a_bins) % a_bins
+        r = math.hypot(x - cx, y - cy)
+        if r > raw[zb][ab]:
+            raw[zb][ab] = r
+
+    # Fill missing angular gaps from nearest populated bins so zero holes exist
+    filled = [row[:] for row in raw]
+    for zb in range(z_bins):
+        row = filled[zb]
+        if max(row) <= 0.0:
+            continue
+        for ab in range(a_bins):
+            if row[ab] > 0.0:
+                continue
+            l_val, r_val, l_d, r_d = 0.0, 0.0, 1, 1
+            while l_d < a_bins:
+                v = row[(ab - l_d) % a_bins]
+                if v > 0.0:
+                    l_val = v
+                    break
+                l_d += 1
+            while r_d < a_bins:
+                v = row[(ab + r_d) % a_bins]
+                if v > 0.0:
+                    r_val = v
+                    break
+                r_d += 1
+            if l_val > 0.0 and r_val > 0.0:
+                row[ab] = (l_val * r_d + r_val * l_d) / (l_d + r_d)
+            else:
+                row[ab] = max(l_val, r_val)
+
+    # Fill empty Z slices from nearest populated slice
+    for zb in range(z_bins):
+        if max(filled[zb]) > 0.0:
+            continue
+        for d in range(1, z_bins):
+            if zb - d >= 0 and max(filled[zb - d]) > 0.0:
+                filled[zb] = filled[zb - d][:]
+                break
+            if zb + d < z_bins and max(filled[zb + d]) > 0.0:
+                filled[zb] = filled[zb + d][:]
+                break
+
+    # Gentle 2-pass circular smooth that never pulls peaks below 96% (keeps breasts cleared!)
+    env = [row[:] for row in filled]
+    for _ in range(2):
+        nxt = [row[:] for row in env]
+        for zb in range(z_bins):
+            z0 = max(0, zb - 1)
+            z1 = min(z_bins - 1, zb + 1)
+            for ab in range(a_bins):
+                al = (ab - 1) % a_bins
+                ar = (ab + 1) % a_bins
+                avg = (
+                    env[zb][ab] * 2.0
+                    + env[zb][al]
+                    + env[zb][ar]
+                    + env[z0][ab]
+                    + env[z1][ab]
+                ) / 6.0
+                nxt[zb][ab] = max(avg, raw[zb][ab] * 0.96)
+        env = nxt
+    return env, z_min, z_max, cx, cy
+
+
+def _sample_radial_envelope(env_pack, x: float, y: float, z: float) -> float:
+    import math
+    env, z_min, z_max, cx, cy = env_pack
+    z_bins = len(env)
+    a_bins = len(env[0])
+    z_span = max(1e-4, z_max - z_min)
+    zf = max(0.0, min(z_bins - 1.0001, (z - z_min) / z_span * (z_bins - 1)))
+    zb0 = int(zf)
+    zb1 = min(z_bins - 1, zb0 + 1)
+    zt = zf - zb0
+    ang = math.atan2(y - cy, x - cx)
+    af = (((ang + math.pi) / (2.0 * math.pi)) * a_bins) % a_bins
+    ab0 = int(af) % a_bins
+    ab1 = (ab0 + 1) % a_bins
+    at = af - int(af)
+    r00 = env[zb0][ab0]
+    r01 = env[zb0][ab1]
+    r10 = env[zb1][ab0]
+    r11 = env[zb1][ab1]
+    r0 = r00 * (1.0 - at) + r01 * at
+    r1 = r10 * (1.0 - at) + r11 * at
+    return r0 * (1.0 - zt) + r1 * zt
+
+
+def _apply_radial_fit(gm, body_mesh, region: str, offset: float, b_min_z: float, b_height: float, torso_cx: float, torso_cy: float, torso_w: float):
+    import math
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    eval_obj = body_mesh.evaluated_get(depsgraph)
+    mesh = eval_obj.to_mesh()
+    torso_pts = []
+    leg_l_pts = []
+    leg_r_pts = []
+    try:
+        mw = eval_obj.matrix_world
+        hair_cut_z = b_min_z + b_height * 0.805  # Ignore fused Tripo3D hair & head!
+        crotch_z = b_min_z + b_height * 0.455
+        half_core_x = max(0.18, torso_w * 0.62)
+        for v in mesh.vertices:
+            wv = mw @ v.co
+            if wv.z > hair_cut_z or wv.z < b_min_z:
+                continue
+            # Ignore hanging arms/hands beside ribs & hips so torso/hip envelope stays clean!
+            if b_min_z + b_height * 0.36 < wv.z < b_min_z + b_height * 0.72 and abs(wv.x - torso_cx) > half_core_x:
+                continue
+            torso_pts.append((wv.x, wv.y, wv.z))
+            if wv.z < crotch_z:
+                if wv.x < torso_cx:
+                    leg_l_pts.append((wv.x, wv.y, wv.z))
+                else:
+                    leg_r_pts.append((wv.x, wv.y, wv.z))
+    finally:
+        eval_obj.to_mesh_clear()
+
+    torso_env = _build_radial_envelope(torso_pts, b_min_z + b_height * 0.10, b_min_z + b_height * 0.805, torso_cx, torso_cy)
+    split_legs = region in ("bottom", "shorts") and len(leg_l_pts) > 40 and len(leg_r_pts) > 40
+    leg_l_env = leg_r_env = None
+    if split_legs:
+        lcx = sum(p[0] for p in leg_l_pts) / len(leg_l_pts)
+        lcy = sum(p[1] for p in leg_l_pts) / len(leg_l_pts)
+        rcx = sum(p[0] for p in leg_r_pts) / len(leg_r_pts)
+        rcy = sum(p[1] for p in leg_r_pts) / len(leg_r_pts)
+        leg_l_env = _build_radial_envelope(leg_l_pts, b_min_z, b_min_z + b_height * 0.46, lcx, lcy, z_bins=32, a_bins=32)
+        leg_r_env = _build_radial_envelope(leg_r_pts, b_min_z, b_min_z + b_height * 0.46, rcx, rcy, z_bins=32, a_bins=32)
+
+    inv_gm = gm.matrix_world.inverted()
+    crotch_z = b_min_z + b_height * 0.455
+    sleeve_x_thresh = max(0.20, torso_w * 0.66)
+    max_slack = 0.055  # Gently tailor oversized floating fabric inward while keeping natural drape
+
+    for v in gm.data.vertices:
+        wv = gm.matrix_world @ v.co
+        # Never alter Z — collars NEVER snap into hair, hems NEVER droop into leotards!
+        if region in ("top", "hoodie") and wv.z > b_min_z + b_height * 0.60 and abs(wv.x - torso_cx) > sleeve_x_thresh:
+            continue
+        if split_legs and wv.z < crotch_z - 0.015:
+            env = leg_l_env if wv.x < torso_cx else leg_r_env
+            cx, cy = env[3], env[4]
+        else:
+            env = torso_env
+            cx, cy = torso_cx, torso_cy
+
+        dx = wv.x - cx
+        dy = wv.y - cy
+        r = math.hypot(dx, dy)
+        if r < 1e-4:
+            continue
+        r_body = _sample_radial_envelope(env, wv.x, wv.y, wv.z)
+        if r_body <= 0.005:
+            continue
+        r_min = r_body + offset
+        if r < r_min:
+            new_r = r_min
+        elif r > r_body + max_slack:
+            # Softly pull excessively wide boxy cloth closer to body without collapsing folds
+            new_r = r_body + max_slack + (r - (r_body + max_slack)) * 0.30
+        else:
+            new_r = r
+        s = new_r / r
+        v.co = inv_gm @ Vector((cx + dx * s, cy + dy * s, wv.z))
+    gm.data.update()
+
+
 def select_only(objs, active=None):
     bpy.ops.object.select_all(action="DESELECT")
     for o in objs:
@@ -366,7 +543,37 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
 
     # Non-destructive clipping push-out + clean 4-bone normalized weight transfer
     for gm in g_meshes:
-        if wrap_mode != "NONE":
+        if wrap_mode == "RADIAL":
+            _apply_radial_fit(
+                gm,
+                body_mesh=body_mesh,
+                region=region,
+                offset=offset,
+                b_min_z=b_min.z,
+                b_height=b_height,
+                torso_cx=target_cx,
+                torso_cy=target_cy,
+                torso_w=tb_w,
+            )
+            if smooth_iters > 0:
+                sm = gm.modifiers.new(name="AutoFit_Smooth", type="SMOOTH")
+                sm.factor = 0.22
+                sm.iterations = smooth_iters
+                select_only([gm], active=gm)
+                bpy.ops.object.modifier_apply(modifier=sm.name)
+                # Final spike-free radial clearance clamp after smoothing
+                _apply_radial_fit(
+                    gm,
+                    body_mesh=body_mesh,
+                    region=region,
+                    offset=offset,
+                    b_min_z=b_min.z,
+                    b_height=b_height,
+                    torso_cx=target_cx,
+                    torso_cy=target_cy,
+                    torso_w=tb_w,
+                )
+        elif wrap_mode != "NONE":
             # Subdivide low-poly shirts (<1800 verts) so triangles curve smoothly over breasts instead of cutting through!
             if len(gm.data.vertices) < 1800:
                 sub = gm.modifiers.new(name="AutoFit_Subsurf", type="SUBSURF")
@@ -390,8 +597,6 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
                 select_only([gm], active=gm)
                 bpy.ops.object.modifier_apply(modifier=sm.name)
 
-            # Critical anti-clip pass: Smooth pulls convex areas (breasts/ribs/shoulders) inward,
-            # so push every remaining inside vertex back outside the body surface!
             sw2 = gm.modifiers.new(name="AutoFit_AntiClip", type="SHRINKWRAP")
             sw2.target = body_mesh
             sw2.wrap_method = "NEAREST_SURFACEPOINT"
