@@ -82,11 +82,7 @@ export const StoreModal: React.FC<StoreModalProps> = ({
           };
         });
         setGlbItems(mapped);
-        setViewMode('glb');
-        // Pick first category that actually has fitted .glb items
-        if (!mapped.some((m) => m.category === 'shirts_blouses')) {
-          setCat(mapped[0].category);
-        }
+        // Default to the upgraded built-in Auto-Fit Three.js Catalog (user can toggle to Custom .GLB anytime!)
       })
       .catch(() => {});
     return () => {
@@ -193,6 +189,12 @@ export const StoreModal: React.FC<StoreModalProps> = ({
           <div style={{ display: 'flex', gap: 8, padding: '8px 20px', background: 'rgba(16,185,129,0.08)', borderBottom: '1px solid rgba(16,185,129,0.22)', alignItems: 'center', fontSize: 12 }}>
             <span style={{ color: '#6ee7b7', fontWeight: 700 }}>Wardrobe Source:</span>
             <button
+              className={`tab-btn ${viewMode === 'stock' ? 'active' : ''}`}
+              onClick={() => setViewMode('stock')}
+            >
+              Auto-Fit 3D Catalog (230)
+            </button>
+            <button
               className={`tab-btn ${viewMode === 'glb' ? 'active' : ''}`}
               onClick={() => {
                 setViewMode('glb');
@@ -201,13 +203,7 @@ export const StoreModal: React.FC<StoreModalProps> = ({
                 }
               }}
             >
-              Real 3D Wardrobe ({glbItems.length})
-            </button>
-            <button
-              className={`tab-btn ${viewMode === 'stock' ? 'active' : ''}`}
-              onClick={() => setViewMode('stock')}
-            >
-              2008 Stock Catalog (230)
+              Custom .GLB Files ({glbItems.length})
             </button>
           </div>
         )}

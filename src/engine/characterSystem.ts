@@ -510,18 +510,24 @@ export class CharacterRig {
     mat: THREE.Material,
     predicate: (yFrac: number, x: number, z: number, role: BoneRole, armW: number) => boolean,
     extrudeDist: number,
-    clipBounds?: { minYFn?: (x: number, z: number) => number; maxYFn?: (x: number, z: number) => number }
+    clipBounds?: {
+      minYFn?: (x: number, z: number) => number;
+      maxYFn?: (x: number, z: number) => number;
+      maxAbsXFn?: (yFrac: number, z: number) => number;
+      flareFn?: (yFrac: number, x: number, z: number) => number;
+      uvScale?: number;
+    }
   ): THREE.Object3D[] {
     const out: THREE.Object3D[] = [];
-    const easeOffset = Math.max(0.003, extrudeDist + (this.fitTuning.ease - 1.0) * 0.042);
+    const easeOffset = Math.max(0.004, extrudeDist + (this.fitTuning.ease - 1.0) * 0.042);
     const dy = this.fitTuning.offsetY;
+    const uvScale = clipBounds?.uvScale ?? 2.2;
 
     for (const src of this.sourceMeshes) {
       if (src.isAccessoryOrHair) continue;
       const srcGeom = src.mesh.geometry;
       const posAttr = srcGeom.attributes.position;
       const normAttr = srcGeom.attributes.normal;
-      const uvAttr = srcGeom.attributes.uv;
       const sIdxAttr = srcGeom.attributes.skinIndex;
       const sWAttr = srcGeom.attributes.skinWeight;
       if (!posAttr) continue;
@@ -534,15 +540,38 @@ export class CharacterRig {
       const avgWorldScale = Math.max(0.0001, (Math.abs(sVec.x) + Math.abs(sVec.y) + Math.abs(sVec.z)) / 3);
       const localExtrude = easeOffset / avgWorldScale;
 
+      // Average normals across coincident UV-seam vertices so extrusion never splits open seams!
+      const smoothN = new Float32Array(count * 3);
+      if (normAttr) {
+        const accum = new Map<string, [number, number, number]>();
+        for (let i = 0; i < count; i++) {
+          const k = `${Math.round(src.posedPositions[i * 3] * 400)},${Math.round(src.posedPositions[i * 3 + 1] * 400)},${Math.round(src.posedPositions[i * 3 + 2] * 400)}`;
+          let a = accum.get(k);
+          if (!a) {
+            a = [0, 0, 0];
+            accum.set(k, a);
+          }
+          a[0] += normAttr.getX(i);
+          a[1] += normAttr.getY(i);
+          a[2] += normAttr.getZ(i);
+        }
+        for (let i = 0; i < count; i++) {
+          const k = `${Math.round(src.posedPositions[i * 3] * 400)},${Math.round(src.posedPositions[i * 3 + 1] * 400)},${Math.round(src.posedPositions[i * 3 + 2] * 400)}`;
+          const a = accum.get(k)!;
+          const len = Math.hypot(a[0], a[1], a[2]) || 1;
+          smoothN[i * 3] = a[0] / len;
+          smoothN[i * 3 + 1] = a[1] / len;
+          smoothN[i * 3 + 2] = a[2] / len;
+        }
+      }
+
       // Determine vertices strictly eligible by bone-role / horizontal anatomy (ignoring min/max Y when clipping!)
       const keepVert = new Uint8Array(count);
-      const yFracArr = new Float32Array(count);
       for (let i = 0; i < count; i++) {
         const px = src.posedPositions[i * 3];
         const py = src.posedPositions[i * 3 + 1] + dy;
         const pz = src.posedPositions[i * 3 + 2];
         const yFrac = py / this.height;
-        yFracArr[i] = yFrac;
         const role: BoneRole = hasRoles ? src.vertexRoles[i] : 'other';
         const armW = hasRoles ? src.armWeights[i] : 0;
         if (predicate(yFrac, px, pz, role, armW)) {
@@ -569,18 +598,24 @@ export class CharacterRig {
       const makeVert = (idx: number): ClippedVert => {
         let nx = 0, ny = 1, nz = 0;
         if (normAttr) {
-          const rx = normAttr.getX(idx), ry = normAttr.getY(idx), rz = normAttr.getZ(idx);
-          const len = Math.hypot(rx, ry, rz);
-          if (isFinite(len) && len > 1e-5) { nx = rx / len; ny = ry / len; nz = rz / len; }
+          nx = smoothN[idx * 3];
+          ny = smoothN[idx * 3 + 1];
+          nz = smoothN[idx * 3 + 2];
         }
-        const px = posAttr.getX(idx) + nx * localExtrude;
-        const py = posAttr.getY(idx) + ny * localExtrude;
-        const pz = posAttr.getZ(idx) + nz * localExtrude;
         const wx = src.posedPositions[idx * 3];
         const wy = src.posedPositions[idx * 3 + 1] + dy;
         const wz = src.posedPositions[idx * 3 + 2];
-        const u = uvAttr ? uvAttr.getX(idx) : wx * 3.5;
-        const v = uvAttr ? uvAttr.getY(idx) : wy * 3.5;
+        const yFrac = wy / this.height;
+        const extraFlare = clipBounds?.flareFn ? clipBounds.flareFn(yFrac, wx, wz) / avgWorldScale : 0;
+        const totalOff = localExtrude + extraFlare;
+
+        const px = posAttr.getX(idx) + nx * totalOff;
+        const py = posAttr.getY(idx) + ny * totalOff;
+        const pz = posAttr.getZ(idx) + nz * totalOff;
+
+        // Clean cylindrical garment UVs (avoids scrambled Tripo3D/AI UV islands turning patterns into confetti!)
+        const u = (Math.atan2(wx, wz) / (Math.PI * 2) + 0.5) * uvScale;
+        const v = wy * uvScale;
         const si: [number, number, number, number] = sIdxAttr
           ? [sIdxAttr.getX(idx), sIdxAttr.getY(idx), sIdxAttr.getZ(idx), sIdxAttr.getW(idx)]
           : [0, 0, 0, 0];
@@ -597,6 +632,9 @@ export class CharacterRig {
         const len = Math.hypot(nx, ny, nz) || 1;
         // Blend dominant skin influences cleanly from closer endpoint
         const dom = t < 0.5 ? a : b;
+        // Guard UV seam wraparound across atan2 -pi/+pi
+        let uB = b.u;
+        if (Math.abs(uB - a.u) > uvScale * 0.5) uB += uB < a.u ? uvScale : -uvScale;
         return {
           px: a.px + (b.px - a.px) * t,
           py: a.py + (b.py - a.py) * t,
@@ -607,7 +645,7 @@ export class CharacterRig {
           nx: nx / len,
           ny: ny / len,
           nz: nz / len,
-          u: a.u + (b.u - a.u) * t,
+          u: a.u + (uB - a.u) * t,
           v: a.v + (b.v - a.v) * t,
           si: dom.si,
           sw: dom.sw,
@@ -653,9 +691,9 @@ export class CharacterRig {
         const ia = src.indices[t];
         const ib = src.indices[t + 1];
         const ic = src.indices[t + 2];
-        // Allow straddling triangles ONLY when at least 2 of 3 vertices belong to this garment zone
         const inCount = keepVert[ia] + keepVert[ib] + keepVert[ic];
-        if (inCount < 3) continue;
+        // Allow straddling triangles when we have exact clipping bounds so borders stay razor-smooth!
+        if (clipBounds?.maxAbsXFn ? inCount < 2 : inCount < 3) continue;
 
         let poly: ClippedVert[] = [makeVert(ia), makeVert(ib), makeVert(ic)];
         if (clipBounds?.minYFn) {
@@ -665,6 +703,10 @@ export class CharacterRig {
         if (clipBounds?.maxYFn && poly.length >= 3) {
           const fn = clipBounds.maxYFn;
           poly = clipPoly(poly, (v) => fn(v.wx, v.wz) - v.wy / this.height);
+        }
+        if (clipBounds?.maxAbsXFn && poly.length >= 3) {
+          const fn = clipBounds.maxAbsXFn;
+          poly = clipPoly(poly, (v) => fn(v.wy / this.height, v.wz) - Math.abs(v.wx));
         }
         if (poly.length < 3) continue;
 
@@ -1264,11 +1306,13 @@ export class CharacterRig {
       const item = equipped[cat];
       if (!item) return;
 
-      // Prefer REAL Blender-fitted MakeHuman/custom .glb garment whenever present in /clothes/manifest.json!
-      const glbEntry = this.pickGlbEntry(cat, item);
-      if (glbEntry) {
-        void this.attachGlbGarment(glbEntry, cat, item, gen);
-        return;
+      // Only load an external .glb when the user explicitly chose one from the Custom .GLB tab!
+      if (item.glbFile) {
+        const glbEntry = this.pickGlbEntry(cat, item);
+        if (glbEntry) {
+          void this.attachGlbGarment(glbEntry, cat, item, gen);
+          return;
+        }
       }
 
       const mat = this.createGarmentMaterial(item);
@@ -1279,10 +1323,12 @@ export class CharacterRig {
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
             if (armW > 0.25) return false;
             if (role !== 'other' && role !== 'hips' && role !== 'thigh') return false;
-            return y >= 0.39 && y <= 0.565 && Math.abs(x) < 0.215;
-          }, 0.0045, {
-            minYFn: () => 0.415,
+            return y >= 0.39 && y <= 0.565 && Math.abs(x) < 0.22;
+          }, 0.006, {
+            minYFn: () => 0.422,
             maxYFn: () => 0.542,
+            maxAbsXFn: () => 0.205,
+            uvScale: 3.0,
           })
         );
       }
@@ -1290,13 +1336,15 @@ export class CharacterRig {
       if (cat === 'bras') {
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-            const onChestCore = Math.abs(x) < 0.145 && y >= 0.63;
+            const onChestCore = Math.abs(x) < 0.155 && y >= 0.63;
             if (!onChestCore && armW > 0.32) return false;
             if (!onChestCore && role !== 'other' && role !== 'torso') return false;
-            return y >= 0.62 && y <= 0.78 && Math.abs(x) < 0.195;
-          }, 0.0055, {
-            minYFn: () => 0.645,
-            maxYFn: (x, z) => z > 0.03 ? 0.752 - Math.max(0, 0.025 - Math.abs(x) * 0.22) : 0.758,
+            return y >= 0.62 && y <= 0.78 && Math.abs(x) < 0.205;
+          }, 0.007, {
+            minYFn: () => 0.648,
+            maxYFn: (x, z) => (z > 0.03 ? 0.752 - Math.max(0, 0.025 - Math.abs(x) * 0.22) : 0.758),
+            maxAbsXFn: () => 0.195,
+            uvScale: 3.2,
           })
         );
       }
@@ -1306,66 +1354,75 @@ export class CharacterRig {
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
             if (role === 'head' || role === 'hips' || role === 'thigh' || role === 'shin' || role === 'foot' || role === 'hand') return false;
-            // Protect upper chest & collarbone from arm/clavicle weight bleed (fixes left-strap notch!)
-            const onCoreTorso = Math.abs(x) < 0.148 && y >= 0.52 && y <= 0.81;
-            if (y < 0.515 || y > 0.815) return false;
+            const onCoreTorso = Math.abs(x) < 0.155 && y >= 0.52 && y <= 0.815;
+            if (y < 0.515 || y > 0.82) return false;
             if (!onCoreTorso) {
               if (!longSleeve && armW > 0.56) return false;
               if (role === 'arm' && !longSleeve && y < 0.65) return false;
-              if (role === 'other' && Math.abs(x) > (longSleeve ? 0.29 : 0.205)) return false;
+              if (role === 'other' && Math.abs(x) > (longSleeve ? 0.30 : 0.21)) return false;
             }
             return true;
-          }, 0.009, {
-            minYFn: () => 0.542,
-            maxYFn: (x, z) => {
-              // Crisp symmetric curved crew/scoop neckline!
-              if (z > 0.04) return 0.772 - Math.max(0, 0.036 - Math.abs(x) * 0.34);
-              return 0.788;
-            },
+          }, 0.0115, {
+            minYFn: () => 0.545,
+            maxYFn: (x, z) => (z > 0.04 ? 0.774 - Math.max(0, 0.036 - Math.abs(x) * 0.34) : 0.790),
+            maxAbsXFn: (yFrac) => (longSleeve ? (yFrac < 0.65 ? 0.295 : 0.275) : (yFrac > 0.70 ? 0.215 : 0.192)),
+            flareFn: (yFrac) => Math.max(0, (0.64 - yFrac) * 0.045),
+            uvScale: 2.3,
           })
         );
       }
 
       if (cat === 'hoodies_coats') {
         const isCoat = /coat|trench|duster|parka|cloak/.test(lowName);
-        const minY = isCoat ? 0.365 : 0.515;
+        const minY = isCoat ? 0.365 : 0.52;
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role) => {
             if (role === 'head' || role === 'hand' || role === 'shin' || role === 'foot') return false;
-            if (y < minY - 0.03 || y > 0.825) return false;
-            if (role === 'other' && Math.abs(x) > 0.30) return false;
+            if (y < minY - 0.03 || y > 0.83) return false;
+            if (role === 'other' && Math.abs(x) > 0.31) return false;
             return true;
-          }, 0.0155, {
+          }, 0.0185, {
             minYFn: () => minY,
-            maxYFn: () => 0.802,
+            maxYFn: () => 0.804,
+            maxAbsXFn: () => 0.305,
+            flareFn: (yFrac) => (isCoat ? Math.max(0, (0.58 - yFrac) * 0.11) : Math.max(0, (0.64 - yFrac) * 0.055)),
+            uvScale: 2.0,
           })
         );
       }
 
       if (cat === 'pants_skirts') {
         const isSkirt = /skirt|kilt/.test(lowName);
+        const isShorts = /short/.test(lowName);
         if (isSkirt) {
           const minY = lowName.includes('maxi') ? 0.145 : lowName.includes('midi') ? 0.265 : 0.355;
           pushAll(
             this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
               if (armW > 0.25 || role === 'hand' || role === 'arm' || role === 'head' || role === 'foot') return false;
-              return y >= minY - 0.03 && y <= 0.60 && Math.abs(x) < 0.24;
-            }, 0.0125, {
+              return y >= minY - 0.03 && y <= 0.60 && Math.abs(x) < 0.245;
+            }, 0.0145, {
               minYFn: () => minY,
               maxYFn: () => 0.568,
+              maxAbsXFn: () => 0.23,
+              // Real A-line flare below waist so skirts swing freely instead of hugging knees like leggings!
+              flareFn: (yFrac) => Math.max(0, (0.56 - yFrac) * 0.18),
+              uvScale: 2.5,
             })
           );
         } else {
-          // Pants: razor-straight horizontal waistband & ankle cuffs via exact plane clipping!
+          const minY = isShorts ? 0.365 : 0.078;
           pushAll(
             this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
               if (armW > 0.28 || role === 'hand' || role === 'arm' || role === 'torso' || role === 'head' || role === 'foot') return false;
-              if (y < 0.045 || y > 0.60) return false;
-              if (role === 'other' && Math.abs(x) > 0.215 && y > 0.38) return false;
+              if (y < minY - 0.03 || y > 0.60) return false;
+              if (role === 'other' && Math.abs(x) > 0.22 && y > 0.38) return false;
               return true;
-            }, 0.0085, {
-              minYFn: () => 0.078,
+            }, 0.0105, {
+              minYFn: () => minY,
               maxYFn: () => 0.564,
+              maxAbsXFn: (yFrac) => (yFrac > 0.38 ? 0.215 : 0.235),
+              flareFn: (yFrac) => (isShorts ? Math.max(0, (0.50 - yFrac) * 0.04) : Math.max(0, (0.28 - yFrac) * 0.055)),
+              uvScale: 2.2,
             })
           );
         }
@@ -1374,14 +1431,17 @@ export class CharacterRig {
       if (cat === 'dresses') {
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-            const onCoreTorso = Math.abs(x) < 0.148 && y >= 0.62;
+            const onCoreTorso = Math.abs(x) < 0.155 && y >= 0.62;
             if (!onCoreTorso && (armW > 0.35 || role === 'hand' || role === 'arm' || role === 'head' || role === 'foot')) return false;
-            if (y < 0.21 || y > 0.81) return false;
-            if (role === 'other' && Math.abs(x) > 0.23) return false;
+            if (y < 0.21 || y > 0.815) return false;
+            if (role === 'other' && Math.abs(x) > 0.235) return false;
             return true;
-          }, 0.011, {
+          }, 0.0125, {
             minYFn: () => 0.245,
-            maxYFn: (x, z) => (z > 0.04 ? 0.772 - Math.max(0, 0.032 - Math.abs(x) * 0.32) : 0.788),
+            maxYFn: (x, z) => (z > 0.04 ? 0.774 - Math.max(0, 0.032 - Math.abs(x) * 0.32) : 0.788),
+            maxAbsXFn: (yFrac) => (yFrac > 0.60 ? 0.20 : 0.23),
+            flareFn: (yFrac) => Math.max(0, (0.55 - yFrac) * 0.19),
+            uvScale: 2.4,
           })
         );
       }
@@ -1426,6 +1486,12 @@ export class CharacterRig {
       }
     });
 
+    const builtInCount = categories.filter((c) => equipped[c] && !equipped[c]?.glbFile).length;
+    if (builtInCount > 0) {
+      this.reportOutfitStatus(
+        `Built-in Three.js Auto-Fit • ${builtInCount} item(s) • ${this.attachedGarments.length} mesh(es) • cylindrical UVs + smooth seam clipping`
+      );
+    }
     console.info('[CharacterRig] Applied tailored clipped garments', {
       items: categories.filter((c) => equipped[c]),
       meshesCreated: this.attachedGarments.length,
