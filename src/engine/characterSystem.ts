@@ -54,9 +54,11 @@ interface SourceBodyMesh {
   isSkinned: boolean;
   /** Posed vertex positions in modelGroup-local space (height 0..1.72m) */
   posedPositions: Float32Array;
+  /** Bind-pose anatomical positions (u=left-right from spine, y=0..1.72m, w=back-to-front) for razor-symmetrical garment cuts! */
+  anatPositions: Float32Array;
   /** Dominant bone role per vertex (only populated for SkinnedMesh) */
   vertexRoles: BoneRole[];
-  /** Arm/hand total weight per vertex (used to STRICTLY exclude hanging arms from torso/hips/pants!) */
+  /** Arm/hand total weight per vertex (used to exclude hanging arms from torso/hips/pants!) */
   armWeights: Float32Array;
   /** Base triangle index list (expanded if non-indexed) */
   indices: number[];
@@ -368,6 +370,7 @@ export class CharacterRig {
       const isSkinned = Boolean((mesh as THREE.SkinnedMesh).isSkinnedMesh && (mesh as THREE.SkinnedMesh).skeleton);
       const count = pos.count;
       const posedPositions = new Float32Array(count * 3);
+      const anatPositions = new Float32Array(count * 3);
       localToGroup.multiplyMatrices(invModelGroup, mesh.matrixWorld);
 
       let minY = Infinity, maxY = -Infinity;
@@ -380,6 +383,56 @@ export class CharacterRig {
         posedPositions[i * 3 + 2] = v.z;
         if (v.y < minY) minY = v.y;
         if (v.y > maxY) maxY = v.y;
+      }
+
+      // Build exact symmetrical BIND-POSE anatomical frame from skeleton boneInverses
+      let builtAnat = false;
+      if (isSkinned) {
+        const sm = mesh as THREE.SkinnedMesh;
+        const bones = sm.skeleton.bones;
+        const invs = sm.skeleton.boneInverses;
+        const findBone = (re: RegExp) => bones.findIndex((b) => re.test(b.name.toLowerCase()));
+        const getBindPos = (idx: number) =>
+          idx >= 0 && invs[idx] ? new THREE.Vector3().setFromMatrixPosition(invs[idx].clone().invert()) : null;
+
+        const pHips = getBindPos(findBone(/hips|pelvis/));
+        const pLArm = getBindPos(findBone(/leftarm|leftupperarm/)) ?? getBindPos(findBone(/leftshoulder/));
+        const pRArm = getBindPos(findBone(/rightarm|rightupperarm/)) ?? getBindPos(findBone(/rightshoulder/));
+        const pLFoot = getBindPos(findBone(/leftfoot/));
+        const pLToe = getBindPos(findBone(/lefttoebase|lefttoe/));
+
+        if (pHips && pLArm && pRArm) {
+          const right = pRArm.clone().sub(pLArm).setY(0);
+          if (right.lengthSq() > 1e-6) {
+            right.normalize();
+            const up = new THREE.Vector3(0, 1, 0);
+            const forward = new THREE.Vector3().crossVectors(up, right).normalize();
+            // Double-check forward sign using toes when available
+            if (pLFoot && pLToe && pLToe.clone().sub(pLFoot).dot(forward) < 0) {
+              forward.negate();
+            }
+            let bMinY = Infinity;
+            let bMaxY = -Infinity;
+            for (let i = 0; i < count; i++) {
+              v.fromBufferAttribute(pos, i).applyMatrix4(sm.bindMatrix);
+              if (v.y < bMinY) bMinY = v.y;
+              if (v.y > bMaxY) bMaxY = v.y;
+            }
+            const bScale = bMaxY - bMinY > 1e-4 ? this.height / (bMaxY - bMinY) : 1;
+            const d = new THREE.Vector3();
+            for (let i = 0; i < count; i++) {
+              v.fromBufferAttribute(pos, i).applyMatrix4(sm.bindMatrix);
+              d.copy(v).sub(pHips);
+              anatPositions[i * 3] = d.dot(right) * bScale;
+              anatPositions[i * 3 + 1] = (v.y - bMinY) * bScale;
+              anatPositions[i * 3 + 2] = d.dot(forward) * bScale;
+            }
+            builtAnat = true;
+          }
+        }
+      }
+      if (!builtAnat) {
+        anatPositions.set(posedPositions);
       }
 
       // Skip tiny sub-meshes or head-only meshes (eyes/horns/hair caps)
@@ -428,6 +481,7 @@ export class CharacterRig {
         mesh,
         isSkinned,
         posedPositions,
+        anatPositions,
         vertexRoles,
         armWeights,
         indices,
@@ -541,11 +595,12 @@ export class CharacterRig {
       const localExtrude = easeOffset / avgWorldScale;
 
       // Average normals across coincident UV-seam vertices so extrusion never splits open seams!
+      const cutPos = src.anatPositions;
       const smoothN = new Float32Array(count * 3);
       if (normAttr) {
         const accum = new Map<string, [number, number, number]>();
         for (let i = 0; i < count; i++) {
-          const k = `${Math.round(src.posedPositions[i * 3] * 400)},${Math.round(src.posedPositions[i * 3 + 1] * 400)},${Math.round(src.posedPositions[i * 3 + 2] * 400)}`;
+          const k = `${Math.round(cutPos[i * 3] * 400)},${Math.round(cutPos[i * 3 + 1] * 400)},${Math.round(cutPos[i * 3 + 2] * 400)}`;
           let a = accum.get(k);
           if (!a) {
             a = [0, 0, 0];
@@ -556,7 +611,7 @@ export class CharacterRig {
           a[2] += normAttr.getZ(i);
         }
         for (let i = 0; i < count; i++) {
-          const k = `${Math.round(src.posedPositions[i * 3] * 400)},${Math.round(src.posedPositions[i * 3 + 1] * 400)},${Math.round(src.posedPositions[i * 3 + 2] * 400)}`;
+          const k = `${Math.round(cutPos[i * 3] * 400)},${Math.round(cutPos[i * 3 + 1] * 400)},${Math.round(cutPos[i * 3 + 2] * 400)}`;
           const a = accum.get(k)!;
           const len = Math.hypot(a[0], a[1], a[2]) || 1;
           smoothN[i * 3] = a[0] / len;
@@ -565,12 +620,12 @@ export class CharacterRig {
         }
       }
 
-      // Determine vertices strictly eligible by bone-role / horizontal anatomy (ignoring min/max Y when clipping!)
+      // Determine vertices strictly eligible by bone-role / bind-pose anatomical coordinates!
       const keepVert = new Uint8Array(count);
       for (let i = 0; i < count; i++) {
-        const px = src.posedPositions[i * 3];
-        const py = src.posedPositions[i * 3 + 1] + dy;
-        const pz = src.posedPositions[i * 3 + 2];
+        const px = cutPos[i * 3];
+        const py = cutPos[i * 3 + 1] + dy;
+        const pz = cutPos[i * 3 + 2];
         const yFrac = py / this.height;
         const role: BoneRole = hasRoles ? src.vertexRoles[i] : 'other';
         const armW = hasRoles ? src.armWeights[i] : 0;
@@ -588,7 +643,7 @@ export class CharacterRig {
 
       interface ClippedVert {
         px: number; py: number; pz: number; // local space (extruded)
-        wx: number; wy: number; wz: number; // posed modelGroup-local space (for seam height math!)
+        wx: number; wy: number; wz: number; // bind-pose anatomical space (u, y, w)
         nx: number; ny: number; nz: number;
         u: number; v: number;
         si: [number, number, number, number];
@@ -602,9 +657,9 @@ export class CharacterRig {
           ny = smoothN[idx * 3 + 1];
           nz = smoothN[idx * 3 + 2];
         }
-        const wx = src.posedPositions[idx * 3];
-        const wy = src.posedPositions[idx * 3 + 1] + dy;
-        const wz = src.posedPositions[idx * 3 + 2];
+        const wx = cutPos[idx * 3];
+        const wy = cutPos[idx * 3 + 1] + dy;
+        const wz = cutPos[idx * 3 + 2];
         const yFrac = wy / this.height;
         const extraFlare = clipBounds?.flareFn ? clipBounds.flareFn(yFrac, wx, wz) / avgWorldScale : 0;
         const totalOff = localExtrude + extraFlare;
@@ -613,7 +668,7 @@ export class CharacterRig {
         const py = posAttr.getY(idx) + ny * totalOff;
         const pz = posAttr.getZ(idx) + nz * totalOff;
 
-        // Clean cylindrical garment UVs (avoids scrambled Tripo3D/AI UV islands turning patterns into confetti!)
+        // Clean cylindrical garment UVs centered on bind-pose spine!
         const u = (Math.atan2(wx, wz) / (Math.PI * 2) + 0.5) * uvScale;
         const v = wy * uvScale;
         const si: [number, number, number, number] = sIdxAttr
@@ -1362,9 +1417,9 @@ export class CharacterRig {
             }
             return true;
           }, 0.0155, {
-            minYFn: () => 0.545,
+            minYFn: () => 0.558,
             maxYFn: (x, z) => (z > 0.04 ? 0.770 - Math.max(0, 0.034 - Math.abs(x) * 0.32) : 0.785),
-            maxAbsXFn: (yFrac) => (longSleeve ? (yFrac < 0.65 ? 0.325 : 0.30) : (yFrac > 0.70 ? 0.255 : 0.238)),
+            maxAbsXFn: (yFrac) => (longSleeve ? (yFrac < 0.65 ? 0.325 : 0.30) : (yFrac > 0.70 ? 0.255 : yFrac > 0.66 ? 0.228 : 0.198)),
             flareFn: (yFrac) => Math.max(0, (0.64 - yFrac) * 0.035),
             uvScale: 2.3,
           })
@@ -1401,7 +1456,7 @@ export class CharacterRig {
               return y >= minY - 0.04 && y <= 0.60 && Math.abs(x) < 0.295;
             }, 0.0185, {
               minYFn: () => minY,
-              maxYFn: () => 0.568,
+              maxYFn: () => 0.562,
               maxAbsXFn: () => 0.275,
               flareFn: (yFrac) => Math.max(0, (0.56 - yFrac) * 0.18),
               uvScale: 2.5,
@@ -1418,7 +1473,7 @@ export class CharacterRig {
               return true;
             }, 0.0165, {
               minYFn: () => minY,
-              maxYFn: () => 0.564,
+              maxYFn: () => 0.556,
               maxAbsXFn: (yFrac) => (yFrac > 0.38 ? 0.275 : 0.285),
               flareFn: (yFrac) => (isShorts ? Math.max(0, (0.50 - yFrac) * 0.04) : Math.max(0, (0.28 - yFrac) * 0.05)),
               uvScale: 2.2,
