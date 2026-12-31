@@ -881,6 +881,17 @@ export class CharacterRig {
   }
 
   private pickGlbEntry(cat: ClothingCategory, item: ClothingItem): GlbGarmentEntry | null {
+    if (item.glbFile) {
+      const exact = this.glbManifest.find((e) => e.file === item.glbFile);
+      if (exact) return exact;
+      return {
+        id: item.id,
+        label: item.name,
+        file: item.glbFile,
+        region: cat === 'dresses' ? 'dress' : cat === 'shoes' ? 'shoes' : cat,
+        category: cat,
+      };
+    }
     const matches = this.glbManifest.filter((e) => e.category === cat);
     if (matches.length === 0) return null;
     const low = item.name.toLowerCase();

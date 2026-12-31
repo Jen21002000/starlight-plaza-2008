@@ -70,6 +70,8 @@ export interface ClothingItem {
   variant: number; // silhouette variation index
   description: string;
   eraTag?: string; // e.g. "2008 Classic"
+  /** Exact fitted .glb filename inside /clothes/ when loaded from manifest.json */
+  glbFile?: string;
 }
 
 export interface FoodItem {

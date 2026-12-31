@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, ShoppingBag, Check } from 'lucide-react';
 import {
   CATEGORY_LABELS,
@@ -7,6 +7,14 @@ import {
   FOOD_MENUS,
 } from '../data/catalog';
 import type { ClothingCategory, ClothingItem, ClothingStoreId, FitTuning, FoodItem, FoodStoreId } from '../types';
+
+interface GlbManifestEntry {
+  id: string;
+  label: string;
+  file: string;
+  region: string;
+  category: ClothingCategory;
+}
 
 interface StoreModalProps {
   mode: 'clothing' | 'food';
@@ -42,11 +50,57 @@ export const StoreModal: React.FC<StoreModalProps> = ({
   const [cat, setCat] = useState<ClothingCategory>('shirts_blouses');
   const [search, setSearch] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [glbItems, setGlbItems] = useState<ClothingItem[]>([]);
+  const [viewMode, setViewMode] = useState<'glb' | 'stock'>('stock');
+
+  useEffect(() => {
+    if (mode !== 'clothing') return;
+    let cancelled = false;
+    fetch('/clothes/manifest.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !Array.isArray(data) || data.length === 0) return;
+        const mapped: ClothingItem[] = (data as GlbManifestEntry[]).map((entry, idx) => {
+          const isDress = entry.category === 'dresses';
+          const isBoot = entry.label.toLowerCase().includes('boot');
+          const price = isDress ? 28.5 : isBoot ? 34.0 : entry.category === 'hoodies_coats' ? 32.5 : entry.category === 'pants_skirts' ? 24.5 : 16.5;
+          return {
+            id: `glb_${entry.id}`,
+            storeId: clothingStoreId,
+            category: entry.category,
+            name: entry.label,
+            price,
+            colorHex: isDress ? '#3f1d38' : entry.category === 'pants_skirts' ? '#1e3a5f' : '#27272a',
+            accentHex: '#d4af37',
+            materialStyle: entry.label.toLowerCase().includes('leather') ? 'leather' : entry.label.toLowerCase().includes('lace') ? 'lace' : 'matte',
+            variant: idx,
+            description: `Real 3D fitted mesh (${entry.file})`,
+            eraTag: '3D GLB',
+            glbFile: entry.file,
+          };
+        });
+        setGlbItems(mapped);
+        setViewMode('glb');
+        // Pick first category that actually has fitted .glb items
+        if (!mapped.some((m) => m.category === 'shirts_blouses')) {
+          setCat(mapped[0].category);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, clothingStoreId]);
 
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 2200);
   };
+
+  const activeCatalog = useMemo(() => {
+    if (viewMode === 'glb' && glbItems.length > 0) return glbItems;
+    return CLOTHING_CATALOG[clothingStoreId];
+  }, [viewMode, glbItems, clothingStoreId]);
 
   if (mode === 'food') {
     const menu = FOOD_MENUS[foodStoreId];
@@ -102,8 +156,7 @@ export const StoreModal: React.FC<StoreModalProps> = ({
   }
 
   const meta = CLOTHING_STORE_META[clothingStoreId];
-  const catalog = CLOTHING_CATALOG[clothingStoreId];
-  const filtered = catalog.filter(
+  const filtered = activeCatalog.filter(
     (it) => it.category === cat && (!search || it.name.toLowerCase().includes(search.toLowerCase()))
   );
 
@@ -115,7 +168,9 @@ export const StoreModal: React.FC<StoreModalProps> = ({
             <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 24, display: 'flex', alignItems: 'center', gap: 8 }}>
               <ShoppingBag size={22} /> {meta.name}
             </h2>
-            <div style={{ fontSize: 12.5, opacity: 0.9 }}>{meta.tagline} • 230 Total Pieces</div>
+            <div style={{ fontSize: 12.5, opacity: 0.9 }}>
+              {meta.tagline} • {glbItems.length > 0 ? `${glbItems.length} Real 3D Garments Loaded` : '230 Total Pieces'}
+            </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <input
@@ -132,9 +187,33 @@ export const StoreModal: React.FC<StoreModalProps> = ({
           </div>
         </div>
 
+        {glbItems.length > 0 && (
+          <div style={{ display: 'flex', gap: 8, padding: '8px 20px', background: 'rgba(16,185,129,0.08)', borderBottom: '1px solid rgba(16,185,129,0.22)', alignItems: 'center', fontSize: 12 }}>
+            <span style={{ color: '#6ee7b7', fontWeight: 700 }}>Wardrobe Source:</span>
+            <button
+              className={`tab-btn ${viewMode === 'glb' ? 'active' : ''}`}
+              onClick={() => {
+                setViewMode('glb');
+                if (glbItems.length > 0 && !glbItems.some((m) => m.category === cat)) {
+                  setCat(glbItems[0].category);
+                }
+              }}
+            >
+              Real 3D Wardrobe ({glbItems.length})
+            </button>
+            <button
+              className={`tab-btn ${viewMode === 'stock' ? 'active' : ''}`}
+              onClick={() => setViewMode('stock')}
+            >
+              2008 Stock Catalog (230)
+            </button>
+          </div>
+        )}
+
         <div className="tab-row">
           {CATEGORIES.map((c) => {
-            const count = catalog.filter((i) => i.category === c).length;
+            const count = activeCatalog.filter((i) => i.category === c).length;
+            if (viewMode === 'glb' && count === 0) return null;
             return (
               <button
                 key={c}
