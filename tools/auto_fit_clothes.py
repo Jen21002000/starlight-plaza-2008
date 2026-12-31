@@ -92,6 +92,8 @@ def parse_args():
     p.add_argument("--smooth-iters", type=int, default=2, help="Post-wrap smooth iterations (default 2)")
     p.add_argument("--body-mesh", default="", help="Optional explicit body mesh object name")
     p.add_argument("--no-armature-export", action="store_true", help="Export mesh only without armature")
+    p.add_argument("--limit", type=int, default=0, help="Only fit the first N garments (0 = all)")
+    p.add_argument("--filter", default="", help="Only fit garments whose path contains this text (case-insensitive)")
     return p.parse_args(argv)
 
 
@@ -267,7 +269,6 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
     select_only(g_meshes)
     bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
 
-    # If garment has multiple parts (buttons, zippers, soles, collars), keep relative layout by transforming together
     b_min, b_max = world_bbox([body_mesh])
     b_height = max(0.001, b_max.z - b_min.z)
     b_cx = (b_min.x + b_max.x) * 0.5
@@ -278,10 +279,40 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
     t_z_max = b_min.z + b_height * band_hi
     t_h = max(0.01, t_z_max - t_z_min)
 
+    # Measure torso/shoulder orientation so MakeHuman garments match 90°-rotated bodies (e.g. Tripo3D FBX)!
+    torso_sb = slice_bbox(body_mesh, b_min.z + b_height * 0.54, b_min.z + b_height * 0.80)
+    if torso_sb is not None:
+        tb_w = max(0.02, torso_sb[1] - torso_sb[0])
+        tb_d = max(0.02, torso_sb[3] - torso_sb[2])
+    else:
+        tb_w = max(0.02, b_max.x - b_min.x)
+        tb_d = max(0.02, b_max.y - b_min.y)
+
     g_min, g_max = world_bbox(g_meshes)
-    g_h = max(0.001, g_max.z - g_min.z)
     g_w = max(0.001, g_max.x - g_min.x)
     g_d = max(0.001, g_max.y - g_min.y)
+
+    auto_rotated = False
+    if (tb_d > tb_w * 1.12 and g_w > g_d * 1.12) or (tb_w > tb_d * 1.12 and g_d > g_w * 1.12):
+        # Rotate garment +90° around world Z (Blender up axis) around its center so shoulders match shoulders
+        import math
+        from mathutils import Matrix
+        g_cx0 = (g_min.x + g_max.x) * 0.5
+        g_cy0 = (g_min.y + g_max.y) * 0.5
+        g_cz0 = (g_min.z + g_max.z) * 0.5
+        rot = Matrix.Rotation(math.pi * 0.5, 4, "Z")
+        pivot = Vector((g_cx0, g_cy0, g_cz0))
+        for gm in g_meshes:
+            for v in gm.data.vertices:
+                wv = gm.matrix_world @ v.co
+                v.co = gm.matrix_world.inverted() @ (rot @ (wv - pivot) + pivot)
+            gm.data.update()
+        auto_rotated = True
+        g_min, g_max = world_bbox(g_meshes)
+        g_w = max(0.001, g_max.x - g_min.x)
+        g_d = max(0.001, g_max.y - g_min.y)
+
+    g_h = max(0.001, g_max.z - g_min.z)
     g_cx = (g_min.x + g_max.x) * 0.5
     g_cy = (g_min.y + g_max.y) * 0.5
 
@@ -293,24 +324,25 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
         target_cx = (bx0 + bx1) * 0.5
         target_cy = (by0 + by1) * 0.5
     else:
-        b_w = max(0.02, b_max.x - b_min.x)
-        b_d = max(0.02, b_max.y - b_min.y)
+        b_w = tb_w
+        b_d = tb_d
         target_cx = b_cx
         target_cy = b_cy
 
-    # Slight padding (1.06x width/depth) so garment starts comfortably outside skin before Shrinkwrap
-    sx = (b_w * 1.06) / g_w
-    sy = (b_d * 1.08) / g_d
+    # Slight padding (1.04x width/depth) with strict aspect ratio clamp so clothes never balloon!
+    sx = (b_w * 1.04) / g_w
+    sy = (b_d * 1.05) / g_d
     sz = t_h / g_h
 
-    # Keep proportions realistic for shoes/full outfits while letting torso/hips match body girth
     if region == "shoes":
-        uni = max(sx, sy, sz) * 0.96
+        uni = max(sx, sy, sz) * 0.94
         sx, sy, sz = uni, uni, uni
     else:
-        avg_xy = (sx + sy) * 0.5
-        sx = max(avg_xy * 0.85, min(avg_xy * 1.18, sx))
-        sy = max(avg_xy * 0.85, min(avg_xy * 1.18, sy))
+        # Keep realistic width/depth proportion relative to height so loose dresses/pants don't turn into discs
+        avg_xy = min(sx, sy) * 0.65 + max(sx, sy) * 0.35
+        sx = max(avg_xy * 0.86, min(avg_xy * 1.16, sx))
+        sy = max(avg_xy * 0.86, min(avg_xy * 1.16, sy))
+        sz = max(avg_xy * 0.78, min(avg_xy * 1.28, sz))
 
     for gm in g_meshes:
         for v in gm.data.vertices:
@@ -321,7 +353,7 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
             v.co = gm.matrix_world.inverted() @ Vector((wx, wy, wz))
         gm.data.update()
 
-    # Non-destructive clipping push-out + automatic bone weight transfer
+    # Non-destructive clipping push-out + clean 4-bone normalized weight transfer
     for gm in g_meshes:
         if wrap_mode != "NONE":
             sw = gm.modifiers.new(name="AutoFit_Shrinkwrap", type="SHRINKWRAP")
@@ -339,6 +371,12 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
                 select_only([gm], active=gm)
                 bpy.ops.object.modifier_apply(modifier=sm.name)
 
+        try:
+            select_only([gm], active=gm)
+            bpy.ops.object.shade_smooth()
+        except Exception:
+            pass
+
         if arm is not None and len(body_mesh.vertex_groups) > 0:
             dt = gm.modifiers.new(name="AutoFit_WeightTransfer", type="DATA_TRANSFER")
             dt.object = body_mesh
@@ -351,6 +389,19 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
             bpy.ops.object.datalayout_transfer(modifier=dt.name)
             bpy.ops.object.modifier_apply(modifier=dt.name)
 
+            # glTF / Three.js only supports 4 bone weights per vertex summing to 1.0!
+            try:
+                select_only([gm], active=gm)
+                bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
+                bpy.ops.object.vertex_group_limit_total(group_select_mode="ALL", limit=4)
+                bpy.ops.object.vertex_group_normalize_all(group_select_mode="ALL", lock_active=False)
+                bpy.ops.object.mode_set(mode="OBJECT")
+            except Exception:
+                try:
+                    bpy.ops.object.mode_set(mode="OBJECT")
+                except Exception:
+                    pass
+
             # Parent to the shared Armature and bind live deformation modifier
             mw = gm.matrix_world.copy()
             gm.parent = arm
@@ -359,6 +410,13 @@ def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, w
             arm_mod = gm.modifiers.new(name="Armature", type="ARMATURE")
             arm_mod.object = arm
             arm_mod.use_vertex_groups = True
+
+    f_min, f_max = world_bbox(g_meshes)
+    print(
+        f"  [Fit] bodyTorso=({tb_w:.3f}x{tb_d:.3f}) rot90={auto_rotated} "
+        f"scale=({sx:.2f},{sy:.2f},{sz:.2f}) "
+        f"final=({f_max.x - f_min.x:.2f}x{f_max.y - f_min.y:.2f}x{f_max.z - f_min.z:.2f}m)"
+    )
 
     # Delete leftover empty/old armature nodes from the garment import
     for obj in old_non_meshes:
@@ -538,6 +596,12 @@ def main():
             jobs.append((str(fp), str(out_dir / f"{slug}.glb"), rel_hint))
     else:
         raise SystemExit("ERROR: Provide either --garment + --out OR --garments-dir + --out-dir.")
+
+    if args.filter:
+        flt = args.filter.lower()
+        jobs = [j for j in jobs if flt in j[0].lower() or flt in j[2].lower()]
+    if args.limit and args.limit > 0:
+        jobs = jobs[: args.limit]
 
     if not jobs:
         raise SystemExit("ERROR: No supported garment files (.glb/.gltf/.fbx/.obj) found.")

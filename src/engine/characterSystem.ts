@@ -1142,6 +1142,7 @@ export class CharacterRig {
     if (!isFinite(scaleFactor) || scaleFactor < 0.0005 || scaleFactor > 200) {
       scaleFactor = 1.0;
     }
+    scaleFactor *= this.fitTuning.glbScale ?? 1.0;
 
     // Match facing yaw between garment shoulders and live character shoulders in modelGroup-local space
     if (gLSh && gRSh && lLSh && lRSh) {
@@ -1151,6 +1152,7 @@ export class CharacterRig {
       const lYaw = Math.atan2(lDir.z, lDir.x);
       holder.rotation.y = -(lYaw - gYaw);
     }
+    holder.rotation.y += ((this.fitTuning.glbRotY ?? 0) * Math.PI) / 180;
 
     holder.scale.setScalar(scaleFactor);
     this.root.updateMatrixWorld(true);
@@ -1190,7 +1192,8 @@ export class CharacterRig {
 
     // Sync local bone rotation deltas from live character -> garment skeleton
     let syncedCount = 0;
-    if (liveBoneMap.size > 0 && garmentBones.size > 0 && repairedZeroWeight < skinnedCount) {
+    const boneSyncEnabled = this.fitTuning.useBoneSync !== false;
+    if (boneSyncEnabled && liveBoneMap.size > 0 && garmentBones.size > 0 && repairedZeroWeight < skinnedCount) {
       for (const [key, gBone] of garmentBones.entries()) {
         const lBone = liveBoneMap.get(key);
         if (!lBone) continue;

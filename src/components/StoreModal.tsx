@@ -264,10 +264,41 @@ export const StoreModal: React.FC<StoreModalProps> = ({
                 onChange={(e) => onFitTuningChange({ ...fitTuning, verticalScale: parseFloat(e.target.value) })}
               />
             </label>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#cbd5e1' }}>
+              GLB Scale ({(fitTuning.glbScale ?? 1.0).toFixed(2)}×)
+              <input
+                type="range"
+                min={0.2}
+                max={2.2}
+                step={0.05}
+                value={fitTuning.glbScale ?? 1.0}
+                onChange={(e) => onFitTuningChange({ ...fitTuning, glbScale: parseFloat(e.target.value) })}
+              />
+            </label>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ color: '#94a3b8' }}>RotY:</span>
+              {[0, 90, 180, 270].map((deg) => (
+                <button
+                  key={deg}
+                  className={(fitTuning.glbRotY ?? 0) === deg ? 'tab-btn active' : 'btn-secondary'}
+                  style={{ padding: '2px 7px', fontSize: 10.5 }}
+                  onClick={() => onFitTuningChange({ ...fitTuning, glbRotY: deg })}
+                >
+                  {deg}°
+                </button>
+              ))}
+            </div>
+            <button
+              className={(fitTuning.useBoneSync ?? true) ? 'tab-btn active' : 'btn-secondary'}
+              style={{ padding: '3px 9px', fontSize: 11 }}
+              onClick={() => onFitTuningChange({ ...fitTuning, useBoneSync: !(fitTuning.useBoneSync ?? true) })}
+            >
+              {(fitTuning.useBoneSync ?? true) ? 'BoneSync: ON' : 'BoneSync: OFF'}
+            </button>
             <button
               className="btn-secondary"
               style={{ padding: '4px 10px', fontSize: 11 }}
-              onClick={() => onFitTuningChange({ ease: 1.05, offsetY: 0, verticalScale: 1.0 })}
+              onClick={() => onFitTuningChange({ ease: 1.05, offsetY: 0, verticalScale: 1.0, glbScale: 1.0, glbRotY: 0, useBoneSync: true })}
             >
               Reset Fit
             </button>

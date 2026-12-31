@@ -124,6 +124,12 @@ export interface FitTuning {
   offsetY: number;
   /** Vertical garment stretch/position multiplier (0.75..1.35) */
   verticalScale: number;
+  /** Extra scale multiplier for real fitted .glb garments (default 1.0) */
+  glbScale?: number;
+  /** Extra yaw rotation in degrees (0, 90, 180, 270) for real fitted .glb garments */
+  glbRotY?: number;
+  /** Whether to drive garment skeleton bones from character idle/walk animation (default true) */
+  useBoneSync?: boolean;
 }
 
 export type InteractionTarget =

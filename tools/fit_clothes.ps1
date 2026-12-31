@@ -4,7 +4,9 @@ param(
     [string]$OutDir = "public\clothes",
     [string]$Region = "auto",
     [double]$Offset = 0.008,
-    [string]$WrapMode = "OUTSIDE"
+    [string]$WrapMode = "OUTSIDE",
+    [int]$Limit = 0,
+    [string]$Filter = ""
 )
 
 # Automatically locate Blender on Windows
@@ -24,6 +26,12 @@ Write-Host "Using Blender: $blender" -ForegroundColor Cyan
 Write-Host "Body:          $Body" -ForegroundColor Cyan
 Write-Host "ClothesDir:    $ClothesDir" -ForegroundColor Cyan
 Write-Host "OutDir:        $OutDir" -ForegroundColor Cyan
+if ($Filter) { Write-Host "Filter:        $Filter" -ForegroundColor Cyan }
+if ($Limit -gt 0) { Write-Host "Limit:         $Limit" -ForegroundColor Cyan }
+
+$extraArgs = @()
+if ($Limit -gt 0) { $extraArgs += @("--limit", $Limit) }
+if ($Filter) { $extraArgs += @("--filter", $Filter) }
 
 & $blender --background --python $scriptPath -- `
     --body $Body `
@@ -31,4 +39,5 @@ Write-Host "OutDir:        $OutDir" -ForegroundColor Cyan
     --out-dir $OutDir `
     --region $Region `
     --offset $Offset `
-    --wrap-mode $WrapMode
+    --wrap-mode $WrapMode `
+    @extraArgs

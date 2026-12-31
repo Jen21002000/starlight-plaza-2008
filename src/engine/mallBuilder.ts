@@ -899,12 +899,13 @@ export function buildStarlightMall(textures: MallTextures, config: MallConfig, m
       store.kind === 'lease' ||
       (store.mediaKey ? config.files[store.mediaKey].length > 0 : false);
 
-    // Header fascia & brand logo
+    // Header fascia & brand logo (lower clothing flagship signs below the 8.4m soffit deck!)
+    const signY = store.kind === 'clothing' ? 6.8 : store.size[1] - 1.15;
     const fascia = new THREE.Mesh(
-      new THREE.BoxGeometry(store.size[0] + 0.6, 2.6, 1.0),
+      new THREE.BoxGeometry(store.size[0] + 0.6, store.kind === 'clothing' ? 2.4 : 2.6, 1.0),
       new THREE.MeshStandardMaterial({ color: store.brandPrimary, roughness: 0.44, metalness: 0.16 })
     );
-    fascia.position.set(0, store.size[1] - 1.2, store.size[2] / 2 + 0.05);
+    fascia.position.set(0, signY, store.size[2] / 2 + 0.05);
     storeGroup.add(fascia);
 
     const logoUrl = store.kind === 'food' ? LOGO_PATHS[store.id] : undefined;
@@ -931,7 +932,7 @@ export function buildStarlightMall(textures: MallTextures, config: MallConfig, m
         new THREE.BoxGeometry(Math.min(28, store.size[0] * 0.85), 2.1, 0.36),
         new THREE.MeshStandardMaterial({ map: signTex, emissiveMap: signTex, emissive: '#ffffff', emissiveIntensity: 0.65, roughness: 0.18 })
       );
-      signBox.position.set(0, store.size[1] - 1.15, store.size[2] / 2 + 0.56);
+      signBox.position.set(0, signY, store.size[2] / 2 + 0.56);
       storeGroup.add(signBox);
     }
 
