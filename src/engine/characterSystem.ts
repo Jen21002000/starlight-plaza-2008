@@ -483,8 +483,8 @@ export class CharacterRig {
       roughness: 1.0,
       metalness: 0.03,
       polygonOffset: true,
-      polygonOffsetFactor: -3,
-      polygonOffsetUnits: -3,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     };
     switch (item.materialStyle) {
       case 'leather': props.roughness = 0.85; props.metalness = 0.14; props.bumpScale = 0.014; break;
@@ -1321,13 +1321,12 @@ export class CharacterRig {
       if (cat === 'underwear') {
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-            if (armW > 0.25) return false;
-            if (role !== 'other' && role !== 'hips' && role !== 'thigh') return false;
-            return y >= 0.39 && y <= 0.565 && Math.abs(x) < 0.22;
-          }, 0.006, {
+            if (armW > 0.85 || role === 'head' || role === 'foot') return false;
+            return y >= 0.39 && y <= 0.565 && Math.abs(x) < 0.285;
+          }, 0.011, {
             minYFn: () => 0.422,
             maxYFn: () => 0.542,
-            maxAbsXFn: () => 0.205,
+            maxAbsXFn: () => 0.27,
             uvScale: 3.0,
           })
         );
@@ -1336,14 +1335,13 @@ export class CharacterRig {
       if (cat === 'bras') {
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-            const onChestCore = Math.abs(x) < 0.155 && y >= 0.63;
-            if (!onChestCore && armW > 0.32) return false;
-            if (!onChestCore && role !== 'other' && role !== 'torso') return false;
-            return y >= 0.62 && y <= 0.78 && Math.abs(x) < 0.205;
-          }, 0.007, {
+            const onChestCore = Math.abs(x) < 0.215 && y >= 0.625;
+            if (!onChestCore && (armW > 0.82 || role === 'hand')) return false;
+            return y >= 0.615 && y <= 0.785 && Math.abs(x) < 0.26;
+          }, 0.012, {
             minYFn: () => 0.648,
             maxYFn: (x, z) => (z > 0.03 ? 0.752 - Math.max(0, 0.025 - Math.abs(x) * 0.22) : 0.758),
-            maxAbsXFn: () => 0.195,
+            maxAbsXFn: () => 0.24,
             uvScale: 3.2,
           })
         );
@@ -1353,20 +1351,21 @@ export class CharacterRig {
         const longSleeve = /long|flannel|raglan|bell-sleeve|mesh/.test(lowName);
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-            if (role === 'head' || role === 'hips' || role === 'thigh' || role === 'shin' || role === 'foot' || role === 'hand') return false;
-            const onCoreTorso = Math.abs(x) < 0.155 && y >= 0.52 && y <= 0.815;
-            if (y < 0.515 || y > 0.82) return false;
+            if (role === 'head' || role === 'shin' || role === 'foot' || role === 'hand') return false;
+            // Allow 'hips' role so minYFn cuts a RAZOR-STRAIGHT waist hem instead of jagged bone-role stairs!
+            if (y < 0.515 || y > 0.825) return false;
+            const onCoreTorso = Math.abs(x) < 0.215 && y >= 0.52 && y <= 0.815;
             if (!onCoreTorso) {
-              if (!longSleeve && armW > 0.56) return false;
-              if (role === 'arm' && !longSleeve && y < 0.65) return false;
-              if (role === 'other' && Math.abs(x) > (longSleeve ? 0.30 : 0.21)) return false;
+              if (!longSleeve && armW > 0.82) return false;
+              if (role === 'arm' && !longSleeve && y < 0.66) return false;
+              if (Math.abs(x) > (longSleeve ? 0.34 : 0.265)) return false;
             }
             return true;
-          }, 0.0115, {
+          }, 0.0155, {
             minYFn: () => 0.545,
-            maxYFn: (x, z) => (z > 0.04 ? 0.774 - Math.max(0, 0.036 - Math.abs(x) * 0.34) : 0.790),
-            maxAbsXFn: (yFrac) => (longSleeve ? (yFrac < 0.65 ? 0.295 : 0.275) : (yFrac > 0.70 ? 0.215 : 0.192)),
-            flareFn: (yFrac) => Math.max(0, (0.64 - yFrac) * 0.045),
+            maxYFn: (x, z) => (z > 0.04 ? 0.770 - Math.max(0, 0.034 - Math.abs(x) * 0.32) : 0.785),
+            maxAbsXFn: (yFrac) => (longSleeve ? (yFrac < 0.65 ? 0.325 : 0.30) : (yFrac > 0.70 ? 0.255 : 0.238)),
+            flareFn: (yFrac) => Math.max(0, (0.64 - yFrac) * 0.035),
             uvScale: 2.3,
           })
         );
@@ -1378,14 +1377,14 @@ export class CharacterRig {
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role) => {
             if (role === 'head' || role === 'hand' || role === 'shin' || role === 'foot') return false;
-            if (y < minY - 0.03 || y > 0.83) return false;
-            if (role === 'other' && Math.abs(x) > 0.31) return false;
+            if (y < minY - 0.04 || y > 0.83) return false;
+            if (Math.abs(x) > 0.35) return false;
             return true;
-          }, 0.0185, {
+          }, 0.022, {
             minYFn: () => minY,
-            maxYFn: () => 0.804,
-            maxAbsXFn: () => 0.305,
-            flareFn: (yFrac) => (isCoat ? Math.max(0, (0.58 - yFrac) * 0.11) : Math.max(0, (0.64 - yFrac) * 0.055)),
+            maxYFn: () => 0.802,
+            maxAbsXFn: () => 0.34,
+            flareFn: (yFrac) => (isCoat ? Math.max(0, (0.58 - yFrac) * 0.11) : Math.max(0, (0.64 - yFrac) * 0.05)),
             uvScale: 2.0,
           })
         );
@@ -1398,13 +1397,12 @@ export class CharacterRig {
           const minY = lowName.includes('maxi') ? 0.145 : lowName.includes('midi') ? 0.265 : 0.355;
           pushAll(
             this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-              if (armW > 0.25 || role === 'hand' || role === 'arm' || role === 'head' || role === 'foot') return false;
-              return y >= minY - 0.03 && y <= 0.60 && Math.abs(x) < 0.245;
-            }, 0.0145, {
+              if (armW > 0.85 || role === 'head' || role === 'foot') return false;
+              return y >= minY - 0.04 && y <= 0.60 && Math.abs(x) < 0.295;
+            }, 0.0185, {
               minYFn: () => minY,
               maxYFn: () => 0.568,
-              maxAbsXFn: () => 0.23,
-              // Real A-line flare below waist so skirts swing freely instead of hugging knees like leggings!
+              maxAbsXFn: () => 0.275,
               flareFn: (yFrac) => Math.max(0, (0.56 - yFrac) * 0.18),
               uvScale: 2.5,
             })
@@ -1413,15 +1411,16 @@ export class CharacterRig {
           const minY = isShorts ? 0.365 : 0.078;
           pushAll(
             this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-              if (armW > 0.28 || role === 'hand' || role === 'arm' || role === 'torso' || role === 'head' || role === 'foot') return false;
-              if (y < minY - 0.03 || y > 0.60) return false;
-              if (role === 'other' && Math.abs(x) > 0.22 && y > 0.38) return false;
+              // Stop Mixamo bled hand/arm weights (0.28..0.80) from punching a bare hole out of the outer hip/thigh!
+              if (armW > 0.85 || role === 'head' || role === 'foot') return false;
+              if (y < minY - 0.04 || y > 0.60) return false;
+              if (Math.abs(x) > 0.305) return false;
               return true;
-            }, 0.0105, {
+            }, 0.0165, {
               minYFn: () => minY,
               maxYFn: () => 0.564,
-              maxAbsXFn: (yFrac) => (yFrac > 0.38 ? 0.215 : 0.235),
-              flareFn: (yFrac) => (isShorts ? Math.max(0, (0.50 - yFrac) * 0.04) : Math.max(0, (0.28 - yFrac) * 0.055)),
+              maxAbsXFn: (yFrac) => (yFrac > 0.38 ? 0.275 : 0.285),
+              flareFn: (yFrac) => (isShorts ? Math.max(0, (0.50 - yFrac) * 0.04) : Math.max(0, (0.28 - yFrac) * 0.05)),
               uvScale: 2.2,
             })
           );
@@ -1431,15 +1430,16 @@ export class CharacterRig {
       if (cat === 'dresses') {
         pushAll(
           this.buildConformalGarment(cat, item, mat, (y, x, _z, role, armW) => {
-            const onCoreTorso = Math.abs(x) < 0.155 && y >= 0.62;
-            if (!onCoreTorso && (armW > 0.35 || role === 'hand' || role === 'arm' || role === 'head' || role === 'foot')) return false;
-            if (y < 0.21 || y > 0.815) return false;
-            if (role === 'other' && Math.abs(x) > 0.235) return false;
+            if (role === 'head' || role === 'shin' || role === 'foot' || role === 'hand') return false;
+            const onCoreTorso = Math.abs(x) < 0.215 && y >= 0.52;
+            if (!onCoreTorso && armW > 0.82) return false;
+            if (y < 0.21 || y > 0.82) return false;
+            if (Math.abs(x) > 0.295) return false;
             return true;
-          }, 0.0125, {
+          }, 0.0165, {
             minYFn: () => 0.245,
-            maxYFn: (x, z) => (z > 0.04 ? 0.774 - Math.max(0, 0.032 - Math.abs(x) * 0.32) : 0.788),
-            maxAbsXFn: (yFrac) => (yFrac > 0.60 ? 0.20 : 0.23),
+            maxYFn: (x, z) => (z > 0.04 ? 0.770 - Math.max(0, 0.032 - Math.abs(x) * 0.30) : 0.785),
+            maxAbsXFn: (yFrac) => (yFrac > 0.60 ? 0.245 : 0.275),
             flareFn: (yFrac) => Math.max(0, (0.55 - yFrac) * 0.19),
             uvScale: 2.4,
           })
