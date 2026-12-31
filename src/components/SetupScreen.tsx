@@ -71,12 +71,92 @@ function fileMatchesSlot(key: StoreMediaKey, file: File): boolean {
 
 export const SetupScreen: React.FC<SetupScreenProps> = ({ initialConfig, onEnter }) => {
   const [config, setConfig] = useState<MallConfig>(initialConfig);
+  const [charFolderNote, setCharFolderNote] = useState<string>('');
 
   const hasRequiredChar = Boolean(
     config.character.objFile &&
     config.character.idleFbxFile &&
     config.character.walkFbxFile
   );
+
+  const handleCharacterFolderPick = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    const firstRel = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+    const folderName = firstRel.includes('/') ? firstRel.split('/')[0] : 'Folder';
+
+    const objs = files.filter((f) => f.name.toLowerCase().endsWith('.obj'));
+    const fbxs = files.filter((f) => f.name.toLowerCase().endsWith('.fbx'));
+    const imgs = files.filter((f) => /\.(png|jpe?g|webp)$/i.test(f.name) && !/thumb|preview|icon/i.test(f.name));
+
+    // Pick largest .obj (avoids tiny accessories/helpers)
+    const objFile = objs.length > 0 ? objs.reduce((a, b) => (b.size > a.size ? b : a)) : null;
+
+    // Match Idle & Walk .fbx by filename, falling back to distinct remaining files
+    let idleFile = fbxs.find((f) => /idle|stand|breath|t[-_ ]?pose|bind|rest/i.test(f.name)) ?? null;
+    let walkFile = fbxs.find((f) => /walk|stride|locomotion|run|jog|move/i.test(f.name) && f !== idleFile) ?? null;
+    const remainingFbxs = fbxs.filter((f) => f !== idleFile && f !== walkFile);
+    if (!idleFile && remainingFbxs.length > 0) idleFile = remainingFbxs.shift() ?? null;
+    if (!walkFile && remainingFbxs.length > 0) walkFile = remainingFbxs.shift() ?? null;
+
+    // Match PBR texture maps (preferring explicit suffixes, then clean diffuse fallback)
+    const isNormal = (n: string) => /(?:^|[_\-\s.])(normal|norm|nrm|nrml|nor)(?:[_\-\s.]|$)|_n\./i.test(n);
+    const isMetal = (n: string) => /(?:^|[_\-\s.])(metallic|metalness|metal|met)(?:[_\-\s.]|$)|_m\./i.test(n);
+    const isRough = (n: string) => /(?:^|[_\-\s.])(roughness|rough|rgh)(?:[_\-\s.]|$)|_r\./i.test(n);
+    const isBase = (n: string) => /(?:^|[_\-\s.])(basecolor|base[_\- ]?colou?r|albedo|diffuse|diff|color|col|bc)(?:[_\-\s.]|$)/i.test(n);
+    const isSkipTex = (n: string) => /(?:^|[_\-\s.])(ao|ambient|occlusion|height|disp|displacement|bump|mask|alpha|emissive|glow|spec|specular|orm)(?:[_\-\s.]|$)/i.test(n);
+
+    const normalFile = imgs.find((f) => isNormal(f.name)) ?? null;
+    const metalFile = imgs.find((f) => isMetal(f.name)) ?? null;
+    const roughFile = imgs.find((f) => isRough(f.name)) ?? null;
+    let baseFile = imgs.find((f) => isBase(f.name) && f !== normalFile && f !== metalFile && f !== roughFile) ?? null;
+    if (!baseFile) {
+      baseFile = imgs.find((f) => !isNormal(f.name) && !isMetal(f.name) && !isRough(f.name) && !isSkipTex(f.name)) ?? null;
+    }
+
+    const matched: string[] = [];
+    if (objFile) matched.push('OBJ');
+    if (idleFile) matched.push('Idle FBX');
+    if (walkFile) matched.push('Walk FBX');
+    if (baseFile) matched.push('BaseColor');
+    if (normalFile) matched.push('Normal');
+    if (metalFile) matched.push('Metallic');
+    if (roughFile) matched.push('Roughness');
+
+    setConfig((prev) => {
+      const textureFiles = [...prev.character.textureFiles];
+      const textureUrls = [...prev.character.textureUrls];
+      const setTex = (idx: number, f: File | null) => {
+        if (!f) return;
+        textureFiles[idx] = f;
+        textureUrls[idx] = URL.createObjectURL(f);
+      };
+      setTex(0, baseFile);
+      setTex(1, normalFile);
+      setTex(2, metalFile);
+      setTex(3, roughFile);
+      return {
+        ...prev,
+        character: {
+          ...prev.character,
+          objFile: objFile ?? prev.character.objFile,
+          objUrl: objFile ? URL.createObjectURL(objFile) : prev.character.objUrl,
+          idleFbxFile: idleFile ?? prev.character.idleFbxFile,
+          idleFbxUrl: idleFile ? URL.createObjectURL(idleFile) : prev.character.idleFbxUrl,
+          walkFbxFile: walkFile ?? prev.character.walkFbxFile,
+          walkFbxUrl: walkFile ? URL.createObjectURL(walkFile) : prev.character.walkFbxUrl,
+          textureFiles,
+          textureUrls,
+        },
+      };
+    });
+
+    setCharFolderNote(
+      matched.length > 0
+        ? `From "${folderName}/": loaded ${matched.join(', ')}`
+        : `No .obj, .fbx, or PNG/JPG textures found inside "${folderName}/"`
+    );
+  };
 
   const handleCharFile = (kind: 'obj' | 'idle' | 'walk', file: File | null) => {
     if (!file) return;
@@ -198,7 +278,26 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({ initialConfig, onEnter
 
         {/* REQUIRED CHARACTER UPLOAD */}
         <div className="setup-section">
-          <h2><User size={16} /> Character Model (Required)</h2>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
+            <h2 style={{ margin: 0 }}><User size={16} /> Character Model (Required)</h2>
+            <label className="file-btn" style={{ background: 'rgba(16,185,129,0.18)', borderColor: 'rgba(16,185,129,0.5)', color: '#a7f3d0', fontWeight: 700, cursor: 'pointer' }}>
+              <FolderOpen size={14} /> Choose Character Folder (Auto-Fill All)
+              <input
+                type="file"
+                multiple
+                {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+                onChange={(e) => {
+                  handleCharacterFolderPick(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </div>
+          {charFolderNote && (
+            <div style={{ fontSize: 12, color: charFolderNote.startsWith('No ') ? '#fda4af' : '#86efac', marginBottom: 10, padding: '6px 10px', borderRadius: 6, background: 'rgba(15,23,42,0.55)', border: '1px solid rgba(148,163,184,0.2)' }}>
+              {charFolderNote}
+            </div>
+          )}
           <div className="setup-grid-3">
             <div className={`setup-card ${config.character.objFile ? 'ready' : 'missing-req'}`}>
               <div className="setup-card-top">
