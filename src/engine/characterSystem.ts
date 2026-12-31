@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { CharacterUpload, ClothingCategory, ClothingItem, FitTuning } from '../types';
 import { getFabricRoughnessTexture, getFabricTexture } from './textures';
 
@@ -11,6 +12,17 @@ interface GlbGarmentEntry {
   file: string;
   region: string;
   category: ClothingCategory;
+}
+
+interface GlbBoneSync {
+  garmentBone: THREE.Bone;
+  liveBone: THREE.Bone;
+  isHips: boolean;
+  restGarmentPos: THREE.Vector3;
+  restLivePos: THREE.Vector3;
+  posScale: number;
+  restGarmentQuat: THREE.Quaternion;
+  restLiveQuatInv: THREE.Quaternion;
 }
 
 function normalizeBoneName(name: string): string {
@@ -106,6 +118,7 @@ export class CharacterRig {
   private gltfLoader = new GLTFLoader();
   private glbManifest: GlbGarmentEntry[] = [];
   private glbCache = new Map<string, THREE.Group>();
+  private glbBoneSyncs: GlbBoneSync[] = [];
   private outfitGen = 0;
 
   constructor() {
@@ -200,14 +213,27 @@ export class CharacterRig {
         const mesh = child as THREE.Mesh;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        // Preserve embedded FBX textures when user didn't upload a replacement BaseColor PNG!
+        const existingMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const embeddedMap = (existingMat as THREE.MeshStandardMaterial | THREE.MeshPhongMaterial | undefined)?.map ?? null;
         if (baseColorTex || normalTex || metallicTex || roughTex) {
+          const finalMap = baseColorTex ?? embeddedMap ?? undefined;
           mesh.material = new THREE.MeshStandardMaterial({
-            map: baseColorTex ?? undefined,
-            normalMap: normalTex ?? undefined,
+            color: finalMap ? '#ffffff' : '#e4bfa3',
+            map: finalMap,
+            normalMap: normalTex ?? (existingMat as THREE.MeshStandardMaterial | undefined)?.normalMap ?? undefined,
             metalnessMap: metallicTex ?? undefined,
             metalness: metallicTex ? 1.0 : 0.04,
             roughnessMap: roughTex ?? undefined,
-            roughness: roughTex ? 1.0 : 0.58,
+            roughness: roughTex ? 1.0 : 0.62,
+            side: THREE.DoubleSide,
+          });
+        } else if (!embeddedMap && existingMat && !(existingMat as THREE.MeshStandardMaterial).color?.getHex) {
+          // Ensure untextured static OBJ gets warm neutral tone instead of stark white
+          mesh.material = new THREE.MeshStandardMaterial({
+            color: '#e4bfa3',
+            roughness: 0.62,
+            metalness: 0.02,
             side: THREE.DoubleSide,
           });
         }
@@ -811,9 +837,10 @@ export class CharacterRig {
   private clearWardrobe() {
     const disposedMats = new Set<THREE.Material>();
     const disposeObjectResources = (obj: THREE.Object3D) => {
+      const keepGeo = Boolean(obj.userData.sharedGlbGeometry);
       obj.traverse((child) => {
         const m = child as THREE.Mesh;
-        if (m.geometry) m.geometry.dispose();
+        if (m.geometry && !keepGeo) m.geometry.dispose();
         if (m.material) {
           const mats = Array.isArray(m.material) ? m.material : [m.material];
           for (const mt of mats) {
@@ -830,6 +857,7 @@ export class CharacterRig {
       disposeObjectResources(g);
     }
     this.attachedGarments = [];
+    this.glbBoneSyncs = [];
     while (this.wardrobeGroup.children.length > 0) this.wardrobeGroup.remove(this.wardrobeGroup.children[0]);
   }
 
@@ -873,27 +901,31 @@ export class CharacterRig {
     }
     if (gen !== this.outfitGen || !this.primaryObj) return;
 
-    // Map normalized bone name -> exact index in liveSkin.skeleton.bones (zero matrix mismatch!)
     const liveSkin = this.sourceMeshes.find((m) => m.isSkinned)?.mesh as THREE.SkinnedMesh | undefined;
-    const liveBoneIdxMap = new Map<string, number>();
+    const liveBoneMap = new Map<string, THREE.Bone>();
     if (liveSkin) {
-      liveSkin.skeleton.bones.forEach((b, idx) => {
-        liveBoneIdxMap.set(normalizeBoneName(b.name), idx);
-      });
+      for (const b of liveSkin.skeleton.bones) {
+        liveBoneMap.set(normalizeBoneName(b.name), b);
+      }
     }
 
+    // Use SkeletonUtils.clone so SkinnedMesh keeps a valid independent Skeleton!
+    const clone = SkeletonUtils.clone(template) as THREE.Group;
     const holder = new THREE.Group();
     holder.name = `glb_${cat}_${entry.id}`;
-    const clone = template.clone(true);
+    holder.userData.sharedGlbGeometry = true;
 
+    const garmentBones = new Map<string, THREE.Bone>();
     clone.traverse((child) => {
+      if ((child as THREE.Bone).isBone) {
+        garmentBones.set(normalizeBoneName(child.name), child as THREE.Bone);
+      }
       if (!(child as THREE.Mesh).isMesh) return;
       const mesh = child as THREE.Mesh;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
 
-      // Ensure double-sided crisp fabric rendering and clean alpha cutouts
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       const newMats = mats.map((m) => {
         const std = (m as THREE.MeshStandardMaterial).clone();
@@ -911,41 +943,89 @@ export class CharacterRig {
         return std;
       });
       mesh.material = Array.isArray(mesh.material) ? newMats : newMats[0];
-
-      // Directly remap skinIndex onto liveSkin.skeleton (true shared skeleton!)
-      if ((mesh as THREE.SkinnedMesh).isSkinnedMesh && liveSkin && liveBoneIdxMap.size > 0) {
-        const srcSkin = mesh as THREE.SkinnedMesh;
-        const gClone = srcSkin.geometry.clone();
-        const sIdxAttr = gClone.attributes.skinIndex;
-        if (sIdxAttr) {
-          const remap = srcSkin.skeleton.bones.map((sb) => liveBoneIdxMap.get(normalizeBoneName(sb.name)) ?? 0);
-          for (let i = 0; i < sIdxAttr.count; i++) {
-            sIdxAttr.setXYZW(
-              i,
-              remap[sIdxAttr.getX(i)] ?? 0,
-              remap[sIdxAttr.getY(i)] ?? 0,
-              remap[sIdxAttr.getZ(i)] ?? 0,
-              remap[sIdxAttr.getW(i)] ?? 0
-            );
-          }
-          sIdxAttr.needsUpdate = true;
-        }
-        srcSkin.geometry = gClone;
-        srcSkin.bindMode = liveSkin.bindMode;
-        srcSkin.bind(liveSkin.skeleton, liveSkin.bindMatrix);
-      }
     });
 
-    // Align holder into the same normalized root space as primaryObj
-    holder.position.copy(this.primaryObj.position);
-    holder.rotation.copy(this.primaryObj.rotation);
-    holder.scale.copy(this.primaryObj.scale);
-    holder.position.y += this.fitTuning.offsetY;
     holder.add(clone);
+    holder.updateMatrixWorld(true);
+    this.modelGroup.updateMatrixWorld(true);
+
+    // Compute exact scale, rotation & ground alignment between glTF skeleton/body and normalized 1.72m modelGroup!
+    const invModelGroup = new THREE.Matrix4().copy(this.modelGroup.matrixWorld).invert();
+    const toModelLocal = (bone: THREE.Bone) => {
+      const wp = new THREE.Vector3();
+      bone.getWorldPosition(wp);
+      return wp.applyMatrix4(invModelGroup);
+    };
+
+    const gHips = garmentBones.get('hips') ?? garmentBones.get('pelvis');
+    const lHips = liveBoneMap.get('hips') ?? liveBoneMap.get('pelvis');
+    const gHead = garmentBones.get('head');
+    const lHead = liveBoneMap.get('head');
+    const gLSh = garmentBones.get('leftshoulder') ?? garmentBones.get('leftarm');
+    const gRSh = garmentBones.get('rightshoulder') ?? garmentBones.get('rightarm');
+    const lLSh = liveBoneMap.get('leftshoulder') ?? liveBoneMap.get('leftarm');
+    const lRSh = liveBoneMap.get('rightshoulder') ?? liveBoneMap.get('rightarm');
+
+    let scaleFactor = 1.0;
+    if (gHips && lHips && gHead && lHead) {
+      const gSpan = toModelLocal(gHead).y - toModelLocal(gHips).y;
+      const lSpan = toModelLocal(lHead).y - toModelLocal(lHips).y;
+      if (gSpan > 0.05 && lSpan > 0.05) {
+        scaleFactor = lSpan / gSpan;
+      }
+    } else if (this.primaryObj) {
+      // Fallback: match primaryObj scale only when no bone landmarks exist
+      const gBox = new THREE.Box3().setFromObject(clone);
+      const gSize = new THREE.Vector3();
+      gBox.getSize(gSize);
+      if (gSize.y > 0.05) {
+        scaleFactor = (this.height * 0.48) / gSize.y;
+      }
+    }
+
+    // Match facing yaw between garment shoulders and live character shoulders
+    if (gLSh && gRSh && lLSh && lRSh) {
+      const gDir = toModelLocal(gRSh).sub(toModelLocal(gLSh));
+      const lDir = toModelLocal(lRSh).sub(toModelLocal(lLSh));
+      const gYaw = Math.atan2(gDir.z, gDir.x);
+      const lYaw = Math.atan2(lDir.z, lDir.x);
+      holder.rotation.y = -(lYaw - gYaw);
+    }
+
+    holder.scale.setScalar(scaleFactor);
+    holder.updateMatrixWorld(true);
+
+    if (gHips && lHips) {
+      const gPos = new THREE.Vector3();
+      const lPos = new THREE.Vector3();
+      gHips.getWorldPosition(gPos);
+      lHips.getWorldPosition(lPos);
+      holder.position.add(lPos.sub(gPos));
+    }
+    holder.position.y += this.fitTuning.offsetY;
+    holder.updateMatrixWorld(true);
+
+    // Sync local bone rotation deltas from live character -> garment skeleton (zero bindMatrix mismatch!)
+    if (liveBoneMap.size > 0 && garmentBones.size > 0) {
+      for (const [key, gBone] of garmentBones.entries()) {
+        const lBone = liveBoneMap.get(key);
+        if (!lBone) continue;
+        this.glbBoneSyncs.push({
+          garmentBone: gBone,
+          liveBone: lBone,
+          isHips: key === 'hips' || key === 'pelvis',
+          restGarmentPos: gBone.position.clone(),
+          restLivePos: lBone.position.clone(),
+          posScale: scaleFactor,
+          restGarmentQuat: gBone.quaternion.clone(),
+          restLiveQuatInv: lBone.quaternion.clone().invert(),
+        });
+      }
+    }
 
     this.modelGroup.add(holder);
     this.attachedGarments.push(holder);
-    console.info(`[CharacterRig] Equipped real .glb garment: ${entry.file} (${cat})`);
+    console.info(`[CharacterRig] Equipped real .glb garment: ${entry.file} (${cat}, scale=${scaleFactor.toFixed(3)}, bonesSynced=${this.glbBoneSyncs.length})`);
   }
 
   public applyOutfit(equipped: Partial<Record<ClothingCategory, ClothingItem>>, tuning?: FitTuning) {
@@ -1159,6 +1239,22 @@ export class CharacterRig {
     } else {
       this.modelGroup.position.y *= 0.85;
       this.wardrobeGroup.position.y *= 0.85;
+    }
+
+    // Sync fitted .glb garment skeletons to the live animated character (zero bindMatrix clash!)
+    if (this.glbBoneSyncs.length > 0) {
+      const qDelta = new THREE.Quaternion();
+      for (const s of this.glbBoneSyncs) {
+        qDelta.copy(s.restLiveQuatInv).multiply(s.liveBone.quaternion);
+        s.garmentBone.quaternion.copy(s.restGarmentQuat).multiply(qDelta);
+        if (s.isHips) {
+          s.garmentBone.position.set(
+            s.restGarmentPos.x + (s.liveBone.position.x - s.restLivePos.x) * s.posScale,
+            s.restGarmentPos.y + (s.liveBone.position.y - s.restLivePos.y) * s.posScale,
+            s.restGarmentPos.z + (s.liveBone.position.z - s.restLivePos.z) * s.posScale
+          );
+        }
+      }
     }
 
     // Also keep any static non-skinned accessory mesh aligned with primaryObj
