@@ -48,6 +48,8 @@ except ImportError as exc:
 # Normalized vertical height bands (fraction of body total height, 0.0 = feet, 1.0 = head top)
 REGION_BANDS = {
     "shoes": (0.00, 0.14),
+    "shorts": (0.32, 0.57),
+    "skirt": (0.30, 0.58),
     "bottom": (0.06, 0.58),
     "underwear": (0.39, 0.56),
     "dress": (0.22, 0.80),
@@ -58,6 +60,7 @@ REGION_BANDS = {
 }
 
 SUPPORTED_EXTS = {".glb", ".gltf", ".fbx", ".obj"}
+SKIP_DIR_WORDS = ("bodyparts", "eyebrows", "eyelashes", "teeth", "tongue", "hair", "eyes")
 
 
 def parse_args():
@@ -98,19 +101,38 @@ def infer_region_from_name(name: str) -> str:
         return "shoes"
     if any(k in low for k in ("bra", "bralette", "bustier", "corset_top")):
         return "bra"
-    if any(k in low for k in ("panty", "panties", "underwear", "brief", "thong", "boxer")):
+    if any(k in low for k in ("panty", "panties", "underwear", "brief", "thong", "boxer", "lingerie")):
         return "underwear"
-    if any(k in low for k in ("dress", "gown", "sundress")):
+    if any(k in low for k in ("dress", "gown", "sundress", "ballet_dress")):
         return "dress"
     if any(k in low for k in ("hoodie", "coat", "jacket", "trench", "parka", "cardigan", "blazer", "sweater")):
         return "hoodie"
-    if any(k in low for k in ("pant", "jean", "trouser", "cargo", "short", "skirt", "kilt", "legging")):
+    if any(k in low for k in ("skirt", "kilt")):
+        return "skirt"
+    if "shorts" in low or "_short" in low or "jeans_short" in low:
+        return "shorts"
+    if any(k in low for k in ("pant", "jean", "trouser", "cargo", "harem", "legging", "wool_pant")):
         return "bottom"
-    if any(k in low for k in ("shirt", "tee", "tshirt", "blouse", "tank", "crop", "top", "camisole")):
+    if any(k in low for k in ("shirt", "tee", "tshirt", "blouse", "tank", "crop", "top", "camisole", "tunic")):
         return "top"
     if any(k in low for k in ("suit", "jumpsuit", "romper", "onesie", "outfit")):
         return "full"
     return "top"
+
+
+def region_to_category(region: str) -> str:
+    return {
+        "shoes": "shoes",
+        "shorts": "pants_skirts",
+        "skirt": "pants_skirts",
+        "bottom": "pants_skirts",
+        "underwear": "underwear",
+        "bra": "bras",
+        "dress": "dresses",
+        "hoodie": "hoodies_coats",
+        "top": "shirts_blouses",
+        "full": "dresses",
+    }.get(region, "shirts_blouses")
 
 
 def import_asset(filepath: str) -> list:
@@ -480,22 +502,40 @@ def remove_objects(objs):
 
 
 def main():
+    import json
+
     args = parse_args()
 
     jobs = []
     if args.garment:
         if not args.out:
             raise SystemExit("ERROR: --out is required when using --garment.")
-        jobs.append((args.garment, args.out))
+        jobs.append((args.garment, args.out, Path(args.garment).stem))
     elif args.garments_dir:
         if not args.out_dir:
             raise SystemExit("ERROR: --out-dir is required when using --garments-dir.")
         g_dir = Path(args.garments_dir)
         out_dir = Path(args.out_dir)
-        # Recursively find garments inside MakeHuman/MPFB2 pack subfolders too!
+        used_stems = set()
+        # Recursively find garments inside MakeHuman/MPFB2 pack subfolders while skipping bodyparts/hair/eyes!
         for fp in sorted(g_dir.rglob("*")):
-            if fp.is_file() and fp.suffix.lower() in SUPPORTED_EXTS:
-                jobs.append((str(fp), str(out_dir / f"{fp.stem}.glb")))
+            if not fp.is_file() or fp.suffix.lower() not in SUPPORTED_EXTS:
+                continue
+            rel_parts = [pt.lower() for pt in fp.relative_to(g_dir).parts]
+            if any(any(sw in pt for sw in SKIP_DIR_WORDS) for pt in rel_parts[:-1]):
+                print(f"[AutoFit] Skipping non-clothing folder: {fp.relative_to(g_dir)}")
+                continue
+            # Use item folder name (e.g. cortu_cargo_pants) when nested inside MakeHuman packs for clean unique names
+            item_slug = fp.parent.name if fp.parent != g_dir and fp.parent.name.lower() != "clothes" else fp.stem
+            base_slug = item_slug.lower().replace(" ", "_")
+            slug = base_slug
+            counter = 2
+            while slug in used_stems:
+                slug = f"{base_slug}_{counter}"
+                counter += 1
+            used_stems.add(slug)
+            rel_hint = " ".join(rel_parts)
+            jobs.append((str(fp), str(out_dir / f"{slug}.glb"), rel_hint))
     else:
         raise SystemExit("ERROR: Provide either --garment + --out OR --garments-dir + --out-dir.")
 
@@ -508,8 +548,11 @@ def main():
     body_mesh, arm = pick_body_mesh_and_armature(body_objs, args.body_mesh)
     print(f"[AutoFit] Loaded body mesh: '{body_mesh.name}' | Armature: '{arm.name if arm else 'NONE (static)'}'")
 
-    for idx, (g_path, out_path) in enumerate(jobs, start=1):
-        region = infer_region_from_name(Path(g_path).stem) if args.region == "auto" else args.region
+    manifest = []
+    out_root = Path(args.out_dir) if args.out_dir else Path(args.out).parent
+
+    for idx, (g_path, out_path, hint) in enumerate(jobs, start=1):
+        region = infer_region_from_name(hint) if args.region == "auto" else args.region
         print(f"[AutoFit] ({idx}/{len(jobs)}) Fitting '{Path(g_path).name}' -> region='{region}' -> '{out_path}'")
         g_objs = import_asset(os.path.abspath(g_path))
         try:
@@ -524,13 +567,29 @@ def main():
             )
             attach_sibling_textures(fitted, g_path)
             export_glb(fitted, os.path.abspath(out_path), arm=arm, include_armature=not args.no_armature_export)
+            stem = Path(out_path).stem
+            manifest.append({
+                "id": stem,
+                "label": stem.replace("_", " ").title(),
+                "file": Path(out_path).name,
+                "region": region,
+                "category": region_to_category(region),
+            })
             print(f"[AutoFit] Saved: {out_path}")
+        except Exception as exc:
+            print(f"[AutoFit] WARNING: Failed '{g_path}': {exc}")
         finally:
-            # Clean garment out of the scene before loading the next garment
             to_remove = [o for o in g_objs if o.name in bpy.data.objects]
             remove_objects(to_remove)
 
-    print(f"[AutoFit] Done! Exported {len(jobs)} fitted .glb garment(s).")
+    if manifest:
+        manifest_path = out_root / "manifest.json"
+        os.makedirs(out_root, exist_ok=True)
+        with open(manifest_path, "w", encoding="utf-8") as mf:
+            json.dump(manifest, mf, indent=2)
+        print(f"[AutoFit] Wrote manifest with {len(manifest)} garments -> {manifest_path}")
+
+    print(f"[AutoFit] Done! Exported {len(manifest)}/{len(jobs)} fitted .glb garment(s).")
 
 
 if __name__ == "__main__":

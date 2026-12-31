@@ -1,8 +1,21 @@
 import * as THREE from 'three';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { CharacterUpload, ClothingCategory, ClothingItem, FitTuning } from '../types';
 import { getFabricRoughnessTexture, getFabricTexture } from './textures';
+
+interface GlbGarmentEntry {
+  id: string;
+  label: string;
+  file: string;
+  region: string;
+  category: ClothingCategory;
+}
+
+function normalizeBoneName(name: string): string {
+  return name.toLowerCase().replace(/^mixamorig:?/, '').replace(/[^a-z0-9]/g, '');
+}
 
 type BoneRole = 'head' | 'neck' | 'torso' | 'arm' | 'hand' | 'hips' | 'thigh' | 'shin' | 'foot' | 'other';
 
@@ -90,10 +103,32 @@ export class CharacterRig {
   private lastEquipped: Partial<Record<ClothingCategory, ClothingItem>> = {};
   private height = 1.72;
   private primaryObj: THREE.Object3D | null = null;
+  private gltfLoader = new GLTFLoader();
+  private glbManifest: GlbGarmentEntry[] = [];
+  private glbCache = new Map<string, THREE.Group>();
+  private outfitGen = 0;
 
   constructor() {
     this.root.add(this.modelGroup);
     this.root.add(this.wardrobeGroup);
+    void this.loadGlbManifest();
+  }
+
+  private async loadGlbManifest(): Promise<void> {
+    try {
+      const res = await fetch('/clothes/manifest.json');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        this.glbManifest = data as GlbGarmentEntry[];
+        console.info(`[CharacterRig] Loaded ${this.glbManifest.length} real fitted .glb garments from /clothes/manifest.json`);
+        if (this.isLoaded && Object.keys(this.lastEquipped).length > 0) {
+          this.applyOutfit(this.lastEquipped, this.fitTuning);
+        }
+      }
+    } catch {
+      // No fitted .glb manifest yet — silently fall back
+    }
   }
 
   public async load(upload: CharacterUpload): Promise<void> {
@@ -803,9 +838,121 @@ export class CharacterRig {
     this.applyOutfit(this.lastEquipped, tuning);
   }
 
+  private pickGlbEntry(cat: ClothingCategory, item: ClothingItem): GlbGarmentEntry | null {
+    const matches = this.glbManifest.filter((e) => e.category === cat);
+    if (matches.length === 0) return null;
+    const low = item.name.toLowerCase();
+    // Smart sub-region pick (skirt vs shorts vs full pants)
+    if (cat === 'pants_skirts') {
+      if (/skirt|kilt/.test(low)) {
+        const skirts = matches.filter((m) => m.region === 'skirt');
+        if (skirts.length > 0) return skirts[item.variant % skirts.length];
+      } else if (/short/.test(low)) {
+        const shorts = matches.filter((m) => m.region === 'shorts');
+        if (shorts.length > 0) return shorts[item.variant % shorts.length];
+      } else {
+        const pants = matches.filter((m) => m.region === 'bottom');
+        if (pants.length > 0) return pants[item.variant % pants.length];
+      }
+    }
+    return matches[item.variant % matches.length];
+  }
+
+  private async attachGlbGarment(entry: GlbGarmentEntry, cat: ClothingCategory, item: ClothingItem, gen: number): Promise<void> {
+    const url = `/clothes/${encodeURIComponent(entry.file)}`;
+    let template = this.glbCache.get(url);
+    if (!template) {
+      try {
+        const gltf = await this.gltfLoader.loadAsync(url);
+        template = gltf.scene;
+        this.glbCache.set(url, template);
+      } catch (err) {
+        console.warn(`[CharacterRig] Failed to load fitted garment ${url}:`, err);
+        return;
+      }
+    }
+    if (gen !== this.outfitGen || !this.primaryObj) return;
+
+    // Map normalized bone name -> exact index in liveSkin.skeleton.bones (zero matrix mismatch!)
+    const liveSkin = this.sourceMeshes.find((m) => m.isSkinned)?.mesh as THREE.SkinnedMesh | undefined;
+    const liveBoneIdxMap = new Map<string, number>();
+    if (liveSkin) {
+      liveSkin.skeleton.bones.forEach((b, idx) => {
+        liveBoneIdxMap.set(normalizeBoneName(b.name), idx);
+      });
+    }
+
+    const holder = new THREE.Group();
+    holder.name = `glb_${cat}_${entry.id}`;
+    const clone = template.clone(true);
+
+    clone.traverse((child) => {
+      if (!(child as THREE.Mesh).isMesh) return;
+      const mesh = child as THREE.Mesh;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+
+      // Ensure double-sided crisp fabric rendering and clean alpha cutouts
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const newMats = mats.map((m) => {
+        const std = (m as THREE.MeshStandardMaterial).clone();
+        std.side = THREE.DoubleSide;
+        if (std.alphaTest === 0 && std.transparent) {
+          std.alphaTest = 0.35;
+          std.transparent = false;
+        }
+        if (!std.map && item.colorHex) {
+          std.color.set(liftDarkHex(item.colorHex));
+        }
+        std.polygonOffset = true;
+        std.polygonOffsetFactor = -2;
+        std.polygonOffsetUnits = -2;
+        return std;
+      });
+      mesh.material = Array.isArray(mesh.material) ? newMats : newMats[0];
+
+      // Directly remap skinIndex onto liveSkin.skeleton (true shared skeleton!)
+      if ((mesh as THREE.SkinnedMesh).isSkinnedMesh && liveSkin && liveBoneIdxMap.size > 0) {
+        const srcSkin = mesh as THREE.SkinnedMesh;
+        const gClone = srcSkin.geometry.clone();
+        const sIdxAttr = gClone.attributes.skinIndex;
+        if (sIdxAttr) {
+          const remap = srcSkin.skeleton.bones.map((sb) => liveBoneIdxMap.get(normalizeBoneName(sb.name)) ?? 0);
+          for (let i = 0; i < sIdxAttr.count; i++) {
+            sIdxAttr.setXYZW(
+              i,
+              remap[sIdxAttr.getX(i)] ?? 0,
+              remap[sIdxAttr.getY(i)] ?? 0,
+              remap[sIdxAttr.getZ(i)] ?? 0,
+              remap[sIdxAttr.getW(i)] ?? 0
+            );
+          }
+          sIdxAttr.needsUpdate = true;
+        }
+        srcSkin.geometry = gClone;
+        srcSkin.bindMode = liveSkin.bindMode;
+        srcSkin.bind(liveSkin.skeleton, liveSkin.bindMatrix);
+      }
+    });
+
+    // Align holder into the same normalized root space as primaryObj
+    holder.position.copy(this.primaryObj.position);
+    holder.rotation.copy(this.primaryObj.rotation);
+    holder.scale.copy(this.primaryObj.scale);
+    holder.position.y += this.fitTuning.offsetY;
+    holder.add(clone);
+
+    this.modelGroup.add(holder);
+    this.attachedGarments.push(holder);
+    console.info(`[CharacterRig] Equipped real .glb garment: ${entry.file} (${cat})`);
+  }
+
   public applyOutfit(equipped: Partial<Record<ClothingCategory, ClothingItem>>, tuning?: FitTuning) {
     this.lastEquipped = equipped;
     if (tuning) this.fitTuning = tuning;
+    this.outfitGen += 1;
+    const gen = this.outfitGen;
     this.clearWardrobe();
     if (!this.isLoaded) return;
 
@@ -820,6 +967,14 @@ export class CharacterRig {
     categories.forEach((cat) => {
       const item = equipped[cat];
       if (!item) return;
+
+      // Prefer REAL Blender-fitted MakeHuman/custom .glb garment whenever present in /clothes/manifest.json!
+      const glbEntry = this.pickGlbEntry(cat, item);
+      if (glbEntry) {
+        void this.attachGlbGarment(glbEntry, cat, item, gen);
+        return;
+      }
+
       const mat = this.createGarmentMaterial(item);
       const lowName = item.name.toLowerCase();
 
