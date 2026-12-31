@@ -24,6 +24,7 @@ interface StoreModalProps {
   ownedIds: Set<string>;
   equipped: Partial<Record<ClothingCategory, ClothingItem>>;
   fitTuning?: FitTuning;
+  outfitStatus?: string;
   onFitTuningChange?: (tuning: FitTuning) => void;
   onBuyClothing: (item: ClothingItem) => void;
   onToggleEquip: (item: ClothingItem) => void;
@@ -41,6 +42,7 @@ export const StoreModal: React.FC<StoreModalProps> = ({
   ownedIds,
   equipped,
   fitTuning = { ease: 1.05, offsetY: 0, verticalScale: 1.0 },
+  outfitStatus,
   onFitTuningChange,
   onBuyClothing,
   onToggleEquip,
@@ -269,6 +271,22 @@ export const StoreModal: React.FC<StoreModalProps> = ({
             >
               Reset Fit
             </button>
+          </div>
+        )}
+
+        {outfitStatus && (
+          <div
+            style={{
+              padding: '6px 20px',
+              background: 'rgba(15,23,42,0.85)',
+              borderBottom: '1px solid rgba(148,163,184,0.2)',
+              fontFamily: 'monospace',
+              fontSize: 11,
+              color: outfitStatus.startsWith('Failed') ? '#fca5a5' : '#93c5fd',
+              wordBreak: 'break-all',
+            }}
+          >
+            <strong>3D Status:</strong> {outfitStatus}
           </div>
         )}
 

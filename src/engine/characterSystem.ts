@@ -120,11 +120,23 @@ export class CharacterRig {
   private glbCache = new Map<string, THREE.Group>();
   private glbBoneSyncs: GlbBoneSync[] = [];
   private outfitGen = 0;
+  private outfitStatus = 'Ready — select a garment to try on';
+  private onOutfitStatus?: (msg: string) => void;
 
-  constructor() {
+  constructor(onOutfitStatus?: (msg: string) => void) {
+    this.onOutfitStatus = onOutfitStatus;
     this.root.add(this.modelGroup);
     this.root.add(this.wardrobeGroup);
     void this.loadGlbManifest();
+  }
+
+  public getOutfitStatus(): string {
+    return this.outfitStatus;
+  }
+
+  private reportOutfitStatus(msg: string) {
+    this.outfitStatus = msg;
+    this.onOutfitStatus?.(msg);
   }
 
   private async loadGlbManifest(): Promise<void> {
@@ -911,8 +923,34 @@ export class CharacterRig {
     return matches[item.variant % matches.length];
   }
 
+  private isTextureMostlyTransparent(tex: THREE.Texture | null | undefined): boolean {
+    if (!tex || !tex.image) return false;
+    try {
+      const img = tex.image as HTMLImageElement | HTMLCanvasElement | ImageBitmap;
+      const w = Math.min(16, (img as HTMLImageElement).width || 0);
+      const h = Math.min(16, (img as HTMLImageElement).height || 0);
+      if (w <= 0 || h <= 0) return false;
+      const cv = document.createElement('canvas');
+      cv.width = w;
+      cv.height = h;
+      const ctx = cv.getContext('2d');
+      if (!ctx) return false;
+      ctx.drawImage(img as CanvasImageSource, 0, 0, w, h);
+      const data = ctx.getImageData(0, 0, w, h).data;
+      let transparentPx = 0;
+      const total = w * h;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] < 25) transparentPx += 1;
+      }
+      return transparentPx / total > 0.85;
+    } catch {
+      return false;
+    }
+  }
+
   private async attachGlbGarment(entry: GlbGarmentEntry, cat: ClothingCategory, item: ClothingItem, gen: number): Promise<void> {
     const url = `/clothes/${encodeURIComponent(entry.file)}`;
+    this.reportOutfitStatus(`Loading ${entry.file}...`);
     let template = this.glbCache.get(url);
     if (!template) {
       try {
@@ -920,7 +958,9 @@ export class CharacterRig {
         template = gltf.scene;
         this.glbCache.set(url, template);
       } catch (err) {
-        console.warn(`[CharacterRig] Failed to load fitted garment ${url}:`, err);
+        const msg = `Failed to load ${entry.file}: ${err instanceof Error ? err.message : String(err)}`;
+        console.warn(`[CharacterRig] ${msg}`);
+        this.reportOutfitStatus(msg);
         return;
       }
     }
@@ -940,23 +980,77 @@ export class CharacterRig {
     holder.name = `glb_${cat}_${entry.id}`;
     holder.userData.sharedGlbGeometry = true;
 
+    let meshCount = 0;
+    let skinnedCount = 0;
+    let totalVerts = 0;
+    let weightedVerts = 0;
+    let repairedZeroWeight = 0;
+    let alphaFixedCount = 0;
+    let hasAnyMap = false;
     const garmentBones = new Map<string, THREE.Bone>();
+    const rigidReplacements: Array<{ old: THREE.SkinnedMesh; replacement: THREE.Mesh }> = [];
+
     clone.traverse((child) => {
       if ((child as THREE.Bone).isBone) {
         garmentBones.set(normalizeBoneName(child.name), child as THREE.Bone);
       }
       if (!(child as THREE.Mesh).isMesh) return;
       const mesh = child as THREE.Mesh;
+      meshCount += 1;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
+
+      const posAttr = mesh.geometry?.attributes?.position;
+      if (posAttr) totalVerts += posAttr.count;
+
+      if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+        skinnedCount += 1;
+        const sm = mesh as THREE.SkinnedMesh;
+        const sW = sm.geometry?.attributes?.skinWeight;
+        let meshWeighted = 0;
+        const vCount = posAttr?.count ?? 0;
+        if (sW && vCount > 0) {
+          for (let i = 0; i < vCount; i++) {
+            const sum = sW.getX(i) + sW.getY(i) + sW.getZ(i) + sW.getW(i);
+            if (sum > 0.01) meshWeighted += 1;
+          }
+          weightedVerts += meshWeighted;
+        }
+        // If DATA_TRANSFER produced all-zero weights, WebGL collapses EVERY vertex to (0,0,0)!
+        // Auto-convert to a rigid Mesh so it renders at full size in place.
+        if (vCount > 0 && meshWeighted / vCount < 0.05) {
+          repairedZeroWeight += 1;
+          const rigid = new THREE.Mesh(sm.geometry, sm.material);
+          rigid.name = `${sm.name}_rigidFallback`;
+          rigid.position.copy(sm.position);
+          rigid.quaternion.copy(sm.quaternion);
+          rigid.scale.copy(sm.scale);
+          rigid.castShadow = true;
+          rigid.receiveShadow = true;
+          rigid.frustumCulled = false;
+          rigidReplacements.push({ old: sm, replacement: rigid });
+        }
+      }
 
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       const newMats = mats.map((m) => {
         const std = (m as THREE.MeshStandardMaterial).clone();
         std.side = THREE.DoubleSide;
-        if (std.alphaTest === 0 && std.transparent) {
-          std.alphaTest = 0.35;
+        std.visible = true;
+        if (std.map) hasAnyMap = true;
+        if (std.opacity < 0.15) {
+          std.opacity = 1.0;
+          std.transparent = false;
+        }
+        // Guard against MakeHuman/Blender PNGs exporting empty/inverted alpha channels that discard 100% of pixels
+        if ((std.transparent || std.alphaTest > 0) && this.isTextureMostlyTransparent(std.map)) {
+          std.alphaTest = 0;
+          std.transparent = false;
+          std.opacity = 1.0;
+          alphaFixedCount += 1;
+        } else if (std.alphaTest === 0 && std.transparent) {
+          std.alphaTest = 0.25;
           std.transparent = false;
         }
         if (!std.map && item.colorHex) {
@@ -970,17 +1064,45 @@ export class CharacterRig {
       mesh.material = Array.isArray(mesh.material) ? newMats : newMats[0];
     });
 
+    for (const pair of rigidReplacements) {
+      pair.replacement.material = pair.old.material;
+      pair.old.parent?.add(pair.replacement);
+      pair.old.parent?.remove(pair.old);
+    }
+
     // Parent holder to modelGroup FIRST so world/local bone coordinates share the exact same store frame!
     holder.add(clone);
     this.modelGroup.add(holder);
     this.attachedGarments.push(holder);
-    this.modelGroup.updateMatrixWorld(true);
+    this.root.updateMatrixWorld(true);
 
     const invModelGroup = new THREE.Matrix4().copy(this.modelGroup.matrixWorld).invert();
     const toModelLocal = (bone: THREE.Bone) => {
       const wp = new THREE.Vector3();
       bone.getWorldPosition(wp);
       return wp.applyMatrix4(invModelGroup);
+    };
+
+    const computeLocalVertexBox = (obj: THREE.Object3D): THREE.Box3 => {
+      const box = new THREE.Box3();
+      const v = new THREE.Vector3();
+      obj.traverse((child) => {
+        if (!(child as THREE.Mesh).isMesh) return;
+        const m = child as THREE.Mesh;
+        const pos = m.geometry?.attributes?.position;
+        if (!pos) return;
+        const step = Math.max(1, Math.floor(pos.count / 1000));
+        for (let i = 0; i < pos.count; i += step) {
+          if ((m as THREE.SkinnedMesh).isSkinnedMesh && (m as THREE.SkinnedMesh).skeleton) {
+            (m as THREE.SkinnedMesh).getVertexPosition(i, v);
+          } else {
+            v.fromBufferAttribute(pos, i);
+          }
+          v.applyMatrix4(m.matrixWorld).applyMatrix4(invModelGroup);
+          if (isFinite(v.x) && isFinite(v.y) && isFinite(v.z)) box.expandByPoint(v);
+        }
+      });
+      return box;
     };
 
     const gHips = garmentBones.get('hips') ?? garmentBones.get('pelvis');
@@ -993,19 +1115,32 @@ export class CharacterRig {
     const lRSh = liveBoneMap.get('rightshoulder') ?? liveBoneMap.get('rightarm');
 
     let scaleFactor = 1.0;
+    let alignMode = 'bbox';
     if (gHips && lHips && gHead && lHead) {
       const gSpan = toModelLocal(gHead).y - toModelLocal(gHips).y;
       const lSpan = toModelLocal(lHead).y - toModelLocal(lHips).y;
       if (gSpan > 0.05 && lSpan > 0.05) {
         scaleFactor = lSpan / gSpan;
+        alignMode = 'bones';
       }
-    } else if (this.primaryObj) {
-      const gBox = new THREE.Box3().setFromObject(clone);
+    }
+    if (alignMode === 'bbox') {
+      const gBox = computeLocalVertexBox(clone);
       const gSize = new THREE.Vector3();
       gBox.getSize(gSize);
-      if (gSize.y > 0.05) {
-        scaleFactor = (this.height * 0.48) / gSize.y;
+      const targetFrac =
+        cat === 'dresses' ? 0.58 :
+        cat === 'shoes' ? 0.14 :
+        cat === 'underwear' || cat === 'bras' ? 0.17 :
+        cat === 'hoodies_coats' ? 0.39 :
+        cat === 'shirts_blouses' ? 0.32 :
+        0.52;
+      if (gSize.y > 0.005) {
+        scaleFactor = (this.height * targetFrac) / gSize.y;
       }
+    }
+    if (!isFinite(scaleFactor) || scaleFactor < 0.0005 || scaleFactor > 200) {
+      scaleFactor = 1.0;
     }
 
     // Match facing yaw between garment shoulders and live character shoulders in modelGroup-local space
@@ -1018,38 +1153,62 @@ export class CharacterRig {
     }
 
     holder.scale.setScalar(scaleFactor);
-    this.modelGroup.updateMatrixWorld(true);
+    this.root.updateMatrixWorld(true);
 
-    // Align hips in modelGroup-LOCAL space (NEVER raw world coordinates!)
+    // Align hips (or category vertical band when unrigged) in modelGroup-LOCAL space!
     if (gHips && lHips) {
       const gLocal = toModelLocal(gHips);
       const lLocal = toModelLocal(lHips);
       holder.position.add(lLocal.sub(gLocal));
     } else {
-      // No hips bone: center onto normalized body box X/Z and region height
-      const gBox = new THREE.Box3().setFromObject(clone);
-      const gCenter = new THREE.Vector3();
-      gBox.getCenter(gCenter);
-      const localCenter = gCenter.applyMatrix4(invModelGroup);
-      holder.position.x -= localCenter.x;
-      holder.position.z -= localCenter.z;
+      const gBox = computeLocalVertexBox(clone);
+      if (!gBox.isEmpty()) {
+        const gCenter = new THREE.Vector3();
+        gBox.getCenter(gCenter);
+        holder.position.x -= gCenter.x;
+        holder.position.z -= gCenter.z;
+        const targetMinY =
+          cat === 'shoes' ? 0.0 :
+          cat === 'dresses' ? this.height * 0.22 :
+          cat === 'underwear' ? this.height * 0.39 :
+          cat === 'bras' ? this.height * 0.62 :
+          cat === 'shirts_blouses' ? this.height * 0.50 :
+          cat === 'hoodies_coats' ? this.height * 0.47 :
+          this.height * 0.06;
+        holder.position.y += targetMinY - gBox.min.y;
+      }
     }
     holder.position.y += this.fitTuning.offsetY;
-    this.modelGroup.updateMatrixWorld(true);
+    this.root.updateMatrixWorld(true);
+
+    // Measure final true posed bounding box in modelGroup-local space for instant diagnostics
+    const finalBox = computeLocalVertexBox(clone);
+    const finalSize = new THREE.Vector3();
+    const finalCenter = new THREE.Vector3();
+    finalBox.getSize(finalSize);
+    finalBox.getCenter(finalCenter);
 
     // Sync local bone rotation deltas from live character -> garment skeleton
     let syncedCount = 0;
-    if (liveBoneMap.size > 0 && garmentBones.size > 0) {
+    if (liveBoneMap.size > 0 && garmentBones.size > 0 && repairedZeroWeight < skinnedCount) {
       for (const [key, gBone] of garmentBones.entries()) {
         const lBone = liveBoneMap.get(key);
         if (!lBone) continue;
+        const isHips = key === 'hips' || key === 'pelvis';
+        let safePosScale = 0;
+        if (isHips) {
+          const gLen = gBone.position.length();
+          const lLen = lBone.position.length();
+          // Convert cm <-> m cleanly instead of applying raw Mixamo cm deltas onto meter bones!
+          safePosScale = gLen > 0.0001 && lLen > 0.0001 ? (gLen / lLen) * 0.5 : 0;
+        }
         this.glbBoneSyncs.push({
           garmentBone: gBone,
           liveBone: lBone,
-          isHips: key === 'hips' || key === 'pelvis',
+          isHips,
           restGarmentPos: gBone.position.clone(),
           restLivePos: lBone.position.clone(),
-          posScale: scaleFactor,
+          posScale: safePosScale,
           restGarmentQuat: gBone.quaternion.clone(),
           restLiveQuatInv: lBone.quaternion.clone().invert(),
         });
@@ -1057,9 +1216,22 @@ export class CharacterRig {
       }
     }
 
-    console.info(
-      `[CharacterRig] Equipped .glb: ${entry.file} (${cat}) | scale=${scaleFactor.toFixed(3)} | pos=(${holder.position.x.toFixed(2)}, ${holder.position.y.toFixed(2)}, ${holder.position.z.toFixed(2)}) | bonesSynced=${syncedCount}`
-    );
+    const weightPct = totalVerts > 0 && skinnedCount > 0 ? Math.round((weightedVerts / totalVerts) * 100) : 0;
+    const notes: string[] = [];
+    if (repairedZeroWeight > 0) notes.push(`zeroWeightFixed:${repairedZeroWeight}`);
+    if (alphaFixedCount > 0) notes.push(`alphaFixed:${alphaFixedCount}`);
+    if (!hasAnyMap) notes.push('noTex');
+
+    const summary =
+      `${entry.file} | ${meshCount}m(${skinnedCount}sk) ${totalVerts}v ${weightPct}%w | ` +
+      `align:${alignMode} s=${scaleFactor.toFixed(2)} | ` +
+      `sz=${finalSize.x.toFixed(2)}×${finalSize.y.toFixed(2)}×${finalSize.z.toFixed(2)}m ` +
+      `ctr=(${finalCenter.x.toFixed(2)},${finalCenter.y.toFixed(2)},${finalCenter.z.toFixed(2)}) | ` +
+      `bones=${syncedCount}/${liveBoneMap.size}` +
+      (notes.length ? ` | ${notes.join(',')}` : '');
+
+    console.info(`[CharacterRig] Equipped .glb: ${summary}`);
+    this.reportOutfitStatus(summary);
   }
 
   public applyOutfit(equipped: Partial<Record<ClothingCategory, ClothingItem>>, tuning?: FitTuning) {
@@ -1068,7 +1240,14 @@ export class CharacterRig {
     this.outfitGen += 1;
     const gen = this.outfitGen;
     this.clearWardrobe();
-    if (!this.isLoaded) return;
+    if (!this.isLoaded) {
+      this.reportOutfitStatus('Waiting for character model to finish loading...');
+      return;
+    }
+    if (Object.values(equipped).every((v) => !v)) {
+      this.reportOutfitStatus(`No garments equipped (manifest: ${this.glbManifest.length} .glb)`);
+      return;
+    }
 
     const dy = this.fitTuning.offsetY;
     const h = this.height;

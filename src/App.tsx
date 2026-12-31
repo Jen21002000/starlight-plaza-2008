@@ -77,6 +77,7 @@ export function App() {
   const [ownedIds, setOwnedIds] = useState<Set<string>>(new Set());
   const [equipped, setEquipped] = useState<Partial<Record<ClothingCategory, ClothingItem>>>({});
   const [fitTuning, setFitTuning] = useState<FitTuning>({ ease: 1.05, offsetY: 0, verticalScale: 1.0 });
+  const [outfitStatus, setOutfitStatus] = useState('Ready — select a garment to try on');
   const [radioState, setRadioState] = useState({ track: 'No MP3s loaded', index: 0, total: 0, playing: false });
 
   // Initialize Mall Radio Engine once
@@ -96,6 +97,7 @@ export function App() {
     const engine = new MallEngine(viewportRef.current, config, {
       onInteractChange: setInteract,
       onZoneChange: setZone,
+      onOutfitStatus: setOutfitStatus,
       onSeatChange: (seat) => {
         if (seat) {
           setSeatedInfo({
@@ -438,6 +440,7 @@ export function App() {
           ownedIds={ownedIds}
           equipped={equipped}
           fitTuning={fitTuning}
+          outfitStatus={outfitStatus}
           onFitTuningChange={setFitTuning}
           onBuyClothing={handleBuyClothing}
           onToggleEquip={handleToggleEquip}

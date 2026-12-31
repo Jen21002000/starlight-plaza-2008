@@ -12,6 +12,7 @@ export interface EngineCallbacks {
   onZoneChange?: (zoneName: string) => void;
   onPlayerCoords?: (x: number, z: number, yaw: number) => void;
   onSeatChange?: (seat: TheaterSeat | null) => void;
+  onOutfitStatus?: (status: string) => void;
 }
 
 export class MallEngine {
@@ -22,7 +23,7 @@ export class MallEngine {
   private pmrem: THREE.PMREMGenerator;
   private envTex: THREE.Texture;
   private fog: THREE.FogExp2;
-  private character = new CharacterRig();
+  private character: CharacterRig;
   private clerks: AnimatedClerk[] = [];
   private npcs: NpcShopper[] = [];
   private privacyDoors: PrivacyDoor[] = [];
@@ -53,6 +54,7 @@ export class MallEngine {
   constructor(container: HTMLElement, config: MallConfig, callbacks: EngineCallbacks = {}) {
     this.container = container;
     this.callbacks = callbacks;
+    this.character = new CharacterRig(callbacks.onOutfitStatus);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
