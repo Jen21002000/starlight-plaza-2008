@@ -1,0 +1,425 @@
+"""
+Automated Headless Blender Garment Auto-Fitter for Starlight Plaza (and any Three.js character)
+
+Fits ANY downloaded clothing file (.glb, .gltf, .fbx, .obj) — or an entire folder of clothes —
+onto ANY character body (.fbx, .glb, .obj), pushes out clipping while keeping real folds/pleats,
+automatically transfers bone weights from the body's skeleton, and exports clean game-ready .glb files.
+
+Usage (single garment):
+  blender --background --python tools/auto_fit_clothes.py -- ^
+    --body "C:\\path\\to\\character_rigged.fbx" ^
+    --garment "C:\\path\\to\\hoodie.glb" ^
+    --region hoodie ^
+    --out "public/clothes/hoodie.glb"
+
+Usage (batch whole folder — auto-detects region from filename!):
+  blender --background --python tools/auto_fit_clothes.py -- ^
+    --body "C:\\path\\to\\character_rigged.fbx" ^
+    --garments-dir "C:\\path\\to\\downloaded_clothes" ^
+    --out-dir "public/clothes"
+
+Optional flags:
+  --region auto|top|bottom|dress|full|hoodie|shoes|bra|underwear  (default: auto)
+  --offset 0.008        Clearance outside body surface in meters (default: 0.008 = 8mm)
+  --wrap-mode OUTSIDE|OUTSIDE_SURFACE|ABOVE_SURFACE|NONE  (default: OUTSIDE)
+                        OUTSIDE keeps real folds/pleats/hoods and ONLY pushes clipping out!
+                        OUTSIDE_SURFACE snaps every vertex to surface + offset.
+                        ABOVE_SURFACE hugs tightly along surface normals like leggings.
+  --smooth-iters 2      Gentle post-shrinkwrap smoothing iterations (default: 2)
+  --body-mesh "Name"    Explicit body mesh name if auto-detection picks the wrong sub-mesh
+  --include-armature    Keep armature in exported .glb (default: True for rigged bodies)
+"""
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+try:
+    import bpy
+    from mathutils import Vector
+except ImportError as exc:
+    raise SystemExit(
+        "This script must be run inside Blender:\n"
+        "  blender --background --python tools/auto_fit_clothes.py -- --body ... --garment ... --out ..."
+    ) from exc
+
+
+# Normalized vertical height bands (fraction of body total height, 0.0 = feet, 1.0 = head top)
+REGION_BANDS = {
+    "shoes": (0.00, 0.14),
+    "bottom": (0.06, 0.58),
+    "underwear": (0.39, 0.56),
+    "dress": (0.22, 0.80),
+    "top": (0.50, 0.82),
+    "hoodie": (0.47, 0.86),
+    "bra": (0.62, 0.78),
+    "full": (0.02, 0.90),
+}
+
+SUPPORTED_EXTS = {".glb", ".gltf", ".fbx", ".obj"}
+
+
+def parse_args():
+    argv = sys.argv
+    if "--" in argv:
+        argv = argv[argv.index("--") + 1 :]
+    else:
+        argv = []
+
+    p = argparse.ArgumentParser(description="Auto-fit 3D clothes to any character body in Blender.")
+    p.add_argument("--body", required=True, help="Path to character body (.fbx, .glb, .gltf, .obj)")
+    p.add_argument("--garment", help="Path to a single garment file")
+    p.add_argument("--out", help="Output .glb path for single garment mode")
+    p.add_argument("--garments-dir", help="Folder of garments to batch-fit")
+    p.add_argument("--out-dir", help="Output folder for batch-fit .glb files")
+    p.add_argument(
+        "--region",
+        default="auto",
+        choices=["auto", *REGION_BANDS.keys()],
+        help="Target body region for automatic alignment/scaling",
+    )
+    p.add_argument("--offset", type=float, default=0.008, help="Clearance offset in meters (default 0.008)")
+    p.add_argument(
+        "--wrap-mode",
+        default="OUTSIDE",
+        choices=["OUTSIDE", "OUTSIDE_SURFACE", "ABOVE_SURFACE", "NONE"],
+        help="OUTSIDE preserves real folds/pleats/hoods and only fixes vertices poking inside the body.",
+    )
+    p.add_argument("--smooth-iters", type=int, default=2, help="Post-wrap smooth iterations (default 2)")
+    p.add_argument("--body-mesh", default="", help="Optional explicit body mesh object name")
+    p.add_argument("--no-armature-export", action="store_true", help="Export mesh only without armature")
+    return p.parse_args(argv)
+
+
+def infer_region_from_name(name: str) -> str:
+    low = name.lower()
+    if any(k in low for k in ("boot", "shoe", "sneaker", "heel", "loafer", "flat", "sandal")):
+        return "shoes"
+    if any(k in low for k in ("bra", "bralette", "bustier", "corset_top")):
+        return "bra"
+    if any(k in low for k in ("panty", "panties", "underwear", "brief", "thong", "boxer")):
+        return "underwear"
+    if any(k in low for k in ("dress", "gown", "sundress")):
+        return "dress"
+    if any(k in low for k in ("hoodie", "coat", "jacket", "trench", "parka", "cardigan", "blazer", "sweater")):
+        return "hoodie"
+    if any(k in low for k in ("pant", "jean", "trouser", "cargo", "short", "skirt", "kilt", "legging")):
+        return "bottom"
+    if any(k in low for k in ("shirt", "tee", "tshirt", "blouse", "tank", "crop", "top", "camisole")):
+        return "top"
+    if any(k in low for k in ("suit", "jumpsuit", "romper", "onesie", "outfit")):
+        return "full"
+    return "top"
+
+
+def import_asset(filepath: str) -> list:
+    ext = Path(filepath).suffix.lower()
+    before = set(bpy.data.objects)
+    if ext in {".glb", ".gltf"}:
+        bpy.ops.import_scene.gltf(filepath=filepath)
+    elif ext == ".fbx":
+        bpy.ops.import_scene.fbx(filepath=filepath)
+    elif ext == ".obj":
+        # Blender 3.2+ / 4.x / 5.x native importer, with fallback for older builds
+        if hasattr(bpy.ops.wm, "obj_import"):
+            bpy.ops.wm.obj_import(filepath=filepath)
+        else:
+            bpy.ops.import_scene.obj(filepath=filepath)
+    else:
+        raise ValueError(f"Unsupported format: {ext} ({filepath})")
+    return [obj for obj in bpy.data.objects if obj not in before]
+
+
+def world_bbox(objs):
+    mins = Vector((float("inf"), float("inf"), float("inf")))
+    maxs = Vector((float("-inf"), float("-inf"), float("-inf")))
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    for obj in objs:
+        if obj.type != "MESH":
+            continue
+        eval_obj = obj.evaluated_get(depsgraph)
+        mesh = eval_obj.to_mesh()
+        try:
+            mw = eval_obj.matrix_world
+            for v in mesh.vertices:
+                wv = mw @ v.co
+                mins.x = min(mins.x, wv.x)
+                mins.y = min(mins.y, wv.y)
+                mins.z = min(mins.z, wv.z)
+                maxs.x = max(maxs.x, wv.x)
+                maxs.y = max(maxs.y, wv.y)
+                maxs.z = max(maxs.z, wv.z)
+        finally:
+            eval_obj.to_mesh_clear()
+    return mins, maxs
+
+
+def slice_bbox(mesh_obj, z_min: float, z_max: float):
+    """Computes horizontal width (X) and depth (Y) of a body slice in Blender Z-up space."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    eval_obj = mesh_obj.evaluated_get(depsgraph)
+    mesh = eval_obj.to_mesh()
+    xs, ys = [], []
+    try:
+        mw = eval_obj.matrix_world
+        for v in mesh.vertices:
+            wv = mw @ v.co
+            if z_min <= wv.z <= z_max:
+                xs.append(wv.x)
+                ys.append(wv.y)
+    finally:
+        eval_obj.to_mesh_clear()
+    if len(xs) < 10:
+        return None
+    xs.sort()
+    ys.sort()
+    # Trim extreme 5% on each end so hanging fingers/hair wisps don't distort width
+    lo = int(len(xs) * 0.05)
+    hi = max(lo + 1, int(len(xs) * 0.95) - 1)
+    return (xs[lo], xs[hi], ys[lo], ys[hi])
+
+
+def pick_body_mesh_and_armature(imported_objs, explicit_name: str):
+    meshes = [o for o in imported_objs if o.type == "MESH"]
+    armatures = [o for o in imported_objs if o.type == "ARMATURE"]
+    if not meshes:
+        raise RuntimeError("No mesh found in body file!")
+
+    body_mesh = None
+    if explicit_name:
+        for m in meshes:
+            if m.name == explicit_name:
+                body_mesh = m
+                break
+        if body_mesh is None:
+            raise RuntimeError(f"Body mesh '{explicit_name}' not found. Available: {[m.name for m in meshes]}")
+    else:
+        # Ignore eyes/lashes/teeth/hair/horns when choosing main body target
+        skip_words = ("hair", "lash", "brow", "eye", "cornea", "teeth", "tooth", "tongue", "horn", "nail")
+        candidates = [m for m in meshes if not any(w in m.name.lower() for w in skip_words)]
+        pool = candidates if candidates else meshes
+        body_mesh = max(pool, key=lambda m: len(m.data.vertices))
+
+    arm = armatures[0] if armatures else None
+    if arm is None:
+        # Check if body_mesh has an Armature parent or modifier
+        if body_mesh.parent and body_mesh.parent.type == "ARMATURE":
+            arm = body_mesh.parent
+        else:
+            for mod in body_mesh.modifiers:
+                if mod.type == "ARMATURE" and mod.object:
+                    arm = mod.object
+                    break
+    return body_mesh, arm
+
+
+def select_only(objs, active=None):
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        o.select_set(True)
+    if active is not None:
+        bpy.context.view_layer.objects.active = active
+    elif objs:
+        bpy.context.view_layer.objects.active = objs[0]
+
+
+def align_and_fit_garment(garment_objs, body_mesh, region: str, offset: float, wrap_mode: str, smooth_iters: int, arm):
+    g_meshes = [o for o in garment_objs if o.type == "MESH"]
+    if not g_meshes:
+        raise RuntimeError("No mesh objects found in garment file!")
+
+    # Remove any old armatures/empties imported with the garment so weights re-bind cleanly to body
+    old_non_meshes = [o for o in garment_objs if o.type != "MESH"]
+    for gm in g_meshes:
+        if gm.parent:
+            mw = gm.matrix_world.copy()
+            gm.parent = None
+            gm.matrix_world = mw
+        for mod in list(gm.modifiers):
+            if mod.type == "ARMATURE":
+                gm.modifiers.remove(mod)
+        gm.vertex_groups.clear()
+
+    # Apply transforms so bounding boxes & modifiers operate cleanly in world meters
+    select_only(g_meshes)
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+
+    # If garment has multiple parts (buttons, zippers, soles, collars), keep relative layout by transforming together
+    b_min, b_max = world_bbox([body_mesh])
+    b_height = max(0.001, b_max.z - b_min.z)
+    b_cx = (b_min.x + b_max.x) * 0.5
+    b_cy = (b_min.y + b_max.y) * 0.5
+
+    band_lo, band_hi = REGION_BANDS[region]
+    t_z_min = b_min.z + b_height * band_lo
+    t_z_max = b_min.z + b_height * band_hi
+    t_h = max(0.01, t_z_max - t_z_min)
+
+    g_min, g_max = world_bbox(g_meshes)
+    g_h = max(0.001, g_max.z - g_min.z)
+    g_w = max(0.001, g_max.x - g_min.x)
+    g_d = max(0.001, g_max.y - g_min.y)
+    g_cx = (g_min.x + g_max.x) * 0.5
+    g_cy = (g_min.y + g_max.y) * 0.5
+
+    sb = slice_bbox(body_mesh, t_z_min, t_z_max)
+    if sb is not None:
+        bx0, bx1, by0, by1 = sb
+        b_w = max(0.02, bx1 - bx0)
+        b_d = max(0.02, by1 - by0)
+        target_cx = (bx0 + bx1) * 0.5
+        target_cy = (by0 + by1) * 0.5
+    else:
+        b_w = max(0.02, b_max.x - b_min.x)
+        b_d = max(0.02, b_max.y - b_min.y)
+        target_cx = b_cx
+        target_cy = b_cy
+
+    # Slight padding (1.06x width/depth) so garment starts comfortably outside skin before Shrinkwrap
+    sx = (b_w * 1.06) / g_w
+    sy = (b_d * 1.08) / g_d
+    sz = t_h / g_h
+
+    # Keep proportions realistic for shoes/full outfits while letting torso/hips match body girth
+    if region == "shoes":
+        uni = max(sx, sy, sz) * 0.96
+        sx, sy, sz = uni, uni, uni
+    else:
+        avg_xy = (sx + sy) * 0.5
+        sx = max(avg_xy * 0.85, min(avg_xy * 1.18, sx))
+        sy = max(avg_xy * 0.85, min(avg_xy * 1.18, sy))
+
+    for gm in g_meshes:
+        for v in gm.data.vertices:
+            wv = gm.matrix_world @ v.co
+            wx = (wv.x - g_cx) * sx + target_cx
+            wy = (wv.y - g_cy) * sy + target_cy
+            wz = (wv.z - g_min.z) * sz + t_z_min
+            v.co = gm.matrix_world.inverted() @ Vector((wx, wy, wz))
+        gm.data.update()
+
+    # Non-destructive clipping push-out + automatic bone weight transfer
+    for gm in g_meshes:
+        if wrap_mode != "NONE":
+            sw = gm.modifiers.new(name="AutoFit_Shrinkwrap", type="SHRINKWRAP")
+            sw.target = body_mesh
+            sw.wrap_method = "NEAREST_SURFACEPOINT"
+            sw.wrap_mode = wrap_mode
+            sw.offset = offset
+            select_only([gm], active=gm)
+            bpy.ops.object.modifier_apply(modifier=sw.name)
+
+            if smooth_iters > 0:
+                sm = gm.modifiers.new(name="AutoFit_Smooth", type="SMOOTH")
+                sm.factor = 0.35
+                sm.iterations = smooth_iters
+                select_only([gm], active=gm)
+                bpy.ops.object.modifier_apply(modifier=sm.name)
+
+        if arm is not None and len(body_mesh.vertex_groups) > 0:
+            dt = gm.modifiers.new(name="AutoFit_WeightTransfer", type="DATA_TRANSFER")
+            dt.object = body_mesh
+            dt.use_vert_data = True
+            dt.data_types_verts = {"VGROUP_WEIGHTS"}
+            dt.vert_mapping = "POLYINTERP_NEAREST"
+            dt.layers_vgroup_select_src = "ALL"
+            dt.layers_vgroup_select_dst = "NAME"
+            select_only([gm], active=gm)
+            bpy.ops.object.datalayout_transfer(modifier=dt.name)
+            bpy.ops.object.modifier_apply(modifier=dt.name)
+
+            # Parent to the shared Armature and bind live deformation modifier
+            mw = gm.matrix_world.copy()
+            gm.parent = arm
+            gm.parent_type = "OBJECT"
+            gm.matrix_world = mw
+            arm_mod = gm.modifiers.new(name="Armature", type="ARMATURE")
+            arm_mod.object = arm
+            arm_mod.use_vertex_groups = True
+
+    # Delete leftover empty/old armature nodes from the garment import
+    for obj in old_non_meshes:
+        if obj.name in bpy.data.objects:
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+    return g_meshes
+
+
+def export_glb(objs, out_path: str, arm=None, include_armature: bool = True):
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    to_export = list(objs)
+    if include_armature and arm is not None and arm not in to_export:
+        to_export.append(arm)
+    select_only(to_export, active=objs[0])
+    bpy.ops.export_scene.gltf(
+        filepath=out_path,
+        export_format="GLB",
+        use_selection=True,
+        export_yup=True,
+        export_skins=bool(include_armature and arm is not None),
+        export_animations=False,
+        export_apply=False,
+    )
+
+
+def remove_objects(objs):
+    for obj in objs:
+        if obj.name in bpy.data.objects:
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def main():
+    args = parse_args()
+
+    jobs = []
+    if args.garment:
+        if not args.out:
+            raise SystemExit("ERROR: --out is required when using --garment.")
+        jobs.append((args.garment, args.out))
+    elif args.garments_dir:
+        if not args.out_dir:
+            raise SystemExit("ERROR: --out-dir is required when using --garments-dir.")
+        g_dir = Path(args.garments_dir)
+        out_dir = Path(args.out_dir)
+        for fp in sorted(g_dir.iterdir()):
+            if fp.is_file() and fp.suffix.lower() in SUPPORTED_EXTS:
+                jobs.append((str(fp), str(out_dir / f"{fp.stem}.glb")))
+    else:
+        raise SystemExit("ERROR: Provide either --garment + --out OR --garments-dir + --out-dir.")
+
+    if not jobs:
+        raise SystemExit("ERROR: No supported garment files (.glb/.gltf/.fbx/.obj) found.")
+
+    # Reset scene and load the target body ONCE
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    body_objs = import_asset(os.path.abspath(args.body))
+    body_mesh, arm = pick_body_mesh_and_armature(body_objs, args.body_mesh)
+    print(f"[AutoFit] Loaded body mesh: '{body_mesh.name}' | Armature: '{arm.name if arm else 'NONE (static)'}'")
+
+    for idx, (g_path, out_path) in enumerate(jobs, start=1):
+        region = infer_region_from_name(Path(g_path).stem) if args.region == "auto" else args.region
+        print(f"[AutoFit] ({idx}/{len(jobs)}) Fitting '{Path(g_path).name}' -> region='{region}' -> '{out_path}'")
+        g_objs = import_asset(os.path.abspath(g_path))
+        try:
+            fitted = align_and_fit_garment(
+                g_objs,
+                body_mesh=body_mesh,
+                region=region,
+                offset=args.offset,
+                wrap_mode=args.wrap_mode,
+                smooth_iters=args.smooth_iters,
+                arm=arm,
+            )
+            export_glb(fitted, os.path.abspath(out_path), arm=arm, include_armature=not args.no_armature_export)
+            print(f"[AutoFit] Saved: {out_path}")
+        finally:
+            # Clean garment out of the scene before loading the next garment
+            to_remove = [o for o in g_objs if o.name in bpy.data.objects]
+            remove_objects(to_remove)
+
+    print(f"[AutoFit] Done! Exported {len(jobs)} fitted .glb garment(s).")
+
+
+if __name__ == "__main__":
+    main()
