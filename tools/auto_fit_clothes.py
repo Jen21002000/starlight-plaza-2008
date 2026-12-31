@@ -580,7 +580,20 @@ def remove_objects(objs):
 
 
 def normalize_body_to_height(body_mesh, arm, target_height: float = 1.72):
-    """Scales any body/armature (e.g. 0.0097m Tripo+Mixamo FBX or 172cm raw FBX) to real meters (1.72m)."""
+    """Puts armature in REST pose and scales any body (e.g. 0.0096m Tripo+Mixamo FBX) to real meters (1.72m)."""
+    if arm is not None:
+        # Critical: fit & weight-transfer in REST/bind pose (NOT animated idle pose!) to prevent double-deformation!
+        if arm.animation_data:
+            arm.animation_data_clear()
+        arm.data.pose_position = "REST"
+        if arm.pose:
+            for pb in arm.pose.bones:
+                pb.location = (0.0, 0.0, 0.0)
+                pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+                pb.rotation_euler = (0.0, 0.0, 0.0)
+                pb.scale = (1.0, 1.0, 1.0)
+        bpy.context.view_layer.update()
+
     b_min, b_max = world_bbox([body_mesh])
     raw_h = max(1e-6, b_max.z - b_min.z)
     scale_mult = target_height / raw_h
